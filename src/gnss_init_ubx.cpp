@@ -59,9 +59,10 @@ struct CfgPrt {
 
 constexpr uint8_t kPortUart1 = 1;
 constexpr uint32_t kMode8N1 = 0x000008D0;  // 8 data bits, no parity, 1 stop
+// CFG-PRT protocol bits: 0x01 UBX, 0x02 NMEA, 0x04 RTCM2, 0x20 RTCM3, 0x40 SPARTN.
 constexpr uint16_t kProtoUbx = 0x0001;
 constexpr uint16_t kProtoNmea = 0x0002;
-constexpr uint16_t kProtoRtcm3 = 0x0004;
+constexpr uint16_t kProtoRtcm3 = 0x0020;
 
 enum CmdResult : uint8_t { CMD_ACK, CMD_NAK, CMD_SILENT };
 
@@ -351,17 +352,19 @@ GnssInitStatus gnssInit(HardwareSerial &ser) {
   }
   DBG("[GNSS] receiver answered at %lu baud\n", (unsigned long)found);
 
-  // ---- 2. move to GNSS_BAUD -------------------------------------------------
-  if (found != GNSS_BAUD) {
-    if (setBaud(ser, GNSS_BAUD)) {
-      DBG("[GNSS] UART1 moved to %lu baud\n", (unsigned long)GNSS_BAUD);
-    } else {
-      ++st.rejected;
-      DBG("[GNSS] baud change did not take effect, staying at %lu\n",
-          (unsigned long)found);
-      ser.updateBaudRate(found);
-      delay(50);
-    }
+  // ---- 2. move to GNSS_BAUD and set the protocol masks ----------------------
+  // Always sent, even when the baud already matches: a unit touched by u-center
+  // can sit at 115200 with the wrong protocol mask (this one had RTCM2 in and
+  // NMEA out switched off), and the mask is what makes NMEA reach the phone.
+  if (setBaud(ser, GNSS_BAUD)) {
+    DBG("[GNSS] UART1 at %lu baud: UBX+RTCM3 in, UBX+NMEA out\n",
+        (unsigned long)GNSS_BAUD);
+  } else {
+    ++st.rejected;
+    DBG("[GNSS] UART1 could not be configured, staying at %lu\n",
+        (unsigned long)found);
+    ser.updateBaudRate(found);
+    delay(50);
   }
 
   while (ser.available()) ser.read();
