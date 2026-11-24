@@ -87,6 +87,13 @@ pio device monitor   # console @ 115200
 pio device monitor -p COM7   # ...on a specific port
 ```
 
+For a **u-blox ZED-F9P** receiver, build the F9P environment instead — same firmware, UBX
+receiver init instead of the ComNav ASCII sequence:
+
+```powershell
+pio run -e xiao_esp32c6_f9p -t upload
+```
+
 The monitor is configured with `esp32_exception_decoder` and timestamps, so a crash gives you
 a decoded backtrace rather than raw addresses.
 
@@ -97,6 +104,8 @@ a decoded backtrace rather than raw addresses.
 | `GNSS_BAUD` | Your receiver's COM1 is not at 115200 |
 | `LINK_DEVICE_NAME` | You run more than one rover |
 | `GNSS_INIT_K803` | Set `0` for an already-configured or non-ComNav receiver |
+| `GNSS_INIT_UBX` | `1` for a u-blox F9P (set by the `xiao_esp32c6_f9p` env) |
+| `GNSS_UBX_DYNMODEL` | F9P dynamic model: 3 pedestrian (default), 0 portable, 2 stationary |
 | `BLE_TX_POWER_DBM` | More BLE range, at the cost of current |
 | `DEBUG_USB` | Set `0` to silence the console |
 

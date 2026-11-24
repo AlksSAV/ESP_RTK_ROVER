@@ -71,7 +71,7 @@ static const Cmd kCommands[] = {
     // no tilt compensation, so DR adds no accuracy to a stop-and-go pole rover -
     // and once INS is engaged the receiver starts reporting GGA quality 6
     // (GNSS/INS integrated) instead of an honest 4 (RTK FIXED), which a GIS app
-    // accepts as a valid fix. See TODO item 5.
+    // accepts as a valid fix. See COMMANDS.md -> IMU / Dead-reckoning (not used).
 
     {"LOG " GNSS_CMD_PORT " GPGGA ONTIME 1", true, 1},
     {"LOG " GNSS_CMD_PORT " GPGST ONTIME 1", true, 1},
@@ -214,7 +214,7 @@ GnssInitStatus gnssInit(HardwareSerial &ser) {
   return st;
 }
 
-#else  // GNSS_INIT_K803
+#elif !GNSS_INIT_UBX  // neither receiver init is compiled in
 
 GnssInitStatus gnssInit(HardwareSerial &) {
   return {GNSS_INIT_SKIPPED, 0, 0};

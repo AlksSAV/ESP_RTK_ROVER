@@ -35,7 +35,44 @@
 //
 // Set to 0 for a receiver that is already configured, or one that does not
 // speak the ComNav/NovAtel command set (u-blox, Septentrio, ...).
+#ifndef GNSS_INIT_K803
 #define GNSS_INIT_K803 1
+#endif
+
+// ---------------------------------------------------------------------------
+// Receiver init - u-blox ZED-F9P as an RTK rover (UBX)
+// ---------------------------------------------------------------------------
+// Alternative to GNSS_INIT_K803, selected per build environment (see
+// platformio.ini -> env:xiao_esp32c6_f9p). Speaks the UBX binary protocol
+// instead of the ComNav ASCII set: probes UART1 at GNSS_BAUD / 38400 / 9600,
+// moves the receiver to GNSS_BAUD, then configures a 1 Hz rover that streams
+// NMEA and accepts RTCM3 corrections on the same UART the bridge uses.
+//
+// Target firmware: HPG 1.51 (PROTVER 27.50). Classic CFG-* messages are marked
+// deprecated there but still accepted, and unlike CFG-VALSET one unsupported
+// key cannot take a whole batch down.
+#ifndef GNSS_INIT_UBX
+#define GNSS_INIT_UBX 0
+#endif
+
+// UBX-CFG-NAV5 dynamic model: 0 portable, 2 stationary, 3 pedestrian,
+// 4 automotive, 5 sea, 6 airborne <1g. Pedestrian is the honest default for a
+// pole that is carried between points; stationary filters harder but lets the
+// solution lag while the pole moves.
+#ifndef GNSS_UBX_DYNMODEL
+#define GNSS_UBX_DYNMODEL 3
+#endif
+
+// Per-message settle time during UBX init. The receiver answers ACK/NAK in
+// milliseconds; the window is generous because a flash write (CFG-CFG) is slow.
+#ifndef GNSS_UBX_WAIT_MS
+#define GNSS_UBX_WAIT_MS 400
+#endif
+
+// Baud probe window per rate during autodetect.
+#ifndef GNSS_UBX_PROBE_MS
+#define GNSS_UBX_PROBE_MS 600
+#endif
 
 // The receiver port this ESP32 UART is wired to - LOG targets and the final
 // INTERFACEMODE name it. Not the PC's COM port.
@@ -147,6 +184,21 @@
 #endif
 #ifndef WEBSOCKET_PORT
 #define WEBSOCKET_PORT 81
+#endif
+
+// ---------------------------------------------------------------------------
+// NMEA simulator (bench testing only)
+// ---------------------------------------------------------------------------
+// Replace the receiver with an internal generator: 1 Hz GGA/GSA/GST/RMC around
+// a fixed position with GGA quality 4 (RTK fixed). Lets the whole phone link -
+// BLE advertisement, GATT, notify, NMEA parsing in the GIS app, the status LED -
+// be verified with nothing wired to D6/D7. The GNSS UART and the receiver init
+// sequence are skipped entirely.
+//
+// Set from platformio.ini (env xiao_esp32c6_sim). NEVER ship this build: it
+// reports a position the hardware never measured.
+#ifndef USE_NMEA_SIM
+#define USE_NMEA_SIM 0
 #endif
 
 // ---------------------------------------------------------------------------

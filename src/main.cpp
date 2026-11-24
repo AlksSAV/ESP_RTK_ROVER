@@ -15,6 +15,9 @@
 #include "config.h"
 #include "gnss_fix.h"
 #include "gnss_init.h"
+#if USE_NMEA_SIM
+#include "nmea_sim.h"
+#endif
 
 static HardwareSerial GnssSerial(GNSS_UART_NUM);
 
@@ -125,6 +128,17 @@ static void ledSetPattern(LedPattern) {}
 #endif
 
 // ---------------------------------------------------------------------------
+// Uplink source: the GNSS UART, or the simulator when USE_NMEA_SIM is set
+// ---------------------------------------------------------------------------
+#if USE_NMEA_SIM
+static bool gnssHas(void) { return nmeaSimAvailable() > 0; }
+static uint8_t gnssGet(void) { return (uint8_t)nmeaSimRead(); }
+#else
+static bool gnssHas(void) { return GnssSerial.available() > 0; }
+static uint8_t gnssGet(void) { return (uint8_t)GnssSerial.read(); }
+#endif
+
+// ---------------------------------------------------------------------------
 // Uplink: GNSS -> clients
 // ---------------------------------------------------------------------------
 static bool pumpUplink() {
@@ -132,14 +146,16 @@ static bool pumpUplink() {
   static size_t len = 0;
   static uint32_t lastByte = 0;
 
-  // Nobody listening: drain the UART anyway so it never overflows and resumes
-  // mid-sentence when a client does connect. The bytes still go through the
-  // fix reader - the LED has to work on a rover nobody is connected to.
+  // Nobody listening: drain the source anyway so it never overflows and
+  // resumes mid-sentence when a client does connect. The bytes still go
+  // through the fix reader - the LED has to work on a rover nobody is
+  // connected to.
   if (!bridgeReady()) {
     bool had = false;
     uint8_t sink[64];
-    while (GnssSerial.available()) {
-      const size_t n = GnssSerial.read(sink, sizeof(sink));
+    while (gnssHas()) {
+      size_t n = 0;
+      while (n < sizeof(sink) && gnssHas()) sink[n++] = gnssGet();
       if (n == 0) break;
       gnssFixFeed(sink, n);
       had = true;
@@ -151,8 +167,8 @@ static bool pumpUplink() {
   size_t limit = bridgeMaxChunk();
   if (limit > sizeof(buf)) limit = sizeof(buf);
 
-  while (GnssSerial.available() && len < limit) {
-    const uint8_t b = (uint8_t)GnssSerial.read();
+  while (gnssHas() && len < limit) {
+    const uint8_t b = gnssGet();
     // Fed here, byte by byte, and not from buf: a chunk the transport refuses
     // stays in buf and is retried, and the same GGA must not be counted twice.
     gnssFixFeed(&b, 1);
@@ -179,6 +195,9 @@ static bool pumpUplink() {
 // Downlink: clients -> GNSS
 // ---------------------------------------------------------------------------
 static bool pumpDownlink() {
+#if USE_NMEA_SIM
+  return false;  // no receiver to talk to
+#else
   uint8_t buf[BRIDGE_CHUNK];
 
   size_t room = GnssSerial.availableForWrite();
@@ -191,6 +210,7 @@ static bool pumpDownlink() {
   GnssSerial.write(buf, n);
   bytesToGnss += n;
   return true;
+#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -307,9 +327,15 @@ void setup() {
   for (uint32_t t0 = millis(); !Serial && millis() - t0 < 1500;) delay(10);
 #endif
 
+#if USE_NMEA_SIM
+  // No receiver, no UART, no init sequence: the simulator is the uplink.
+  gnssStatus.result = GNSS_INIT_SKIPPED;
+  nmeaSimBegin();
+#else
   GnssSerial.setRxBufferSize(UART_RX_BUF);
   GnssSerial.setTxBufferSize(UART_TX_BUF);
   GnssSerial.begin(GNSS_BAUD, SERIAL_8N1, PIN_GNSS_RX, PIN_GNSS_TX);
+#endif
 
   // A WDT reset is the one fault a field user cannot see after the fact: the
   // board comes back looking healthy. Say what rebooted it, once, at boot.
@@ -318,7 +344,9 @@ void setup() {
 
   // Before the link, not after: the receiver echoes its replies, and a phone
   // that connected early would otherwise be fed the whole command transcript.
+#if !USE_NMEA_SIM
   gnssStatus = gnssInit(GnssSerial);
+#endif
 
   // After init: PPSCONTROL has been sent by now, so a receiver that supports it
   // starts pulsing while the ISR is already counting.
@@ -337,9 +365,16 @@ void setup() {
   // would trip the watchdog).  Must happen before the loop starts.
   watchdogInit();
 
-  DBG("\n[SYS] %s via %s - UART%d @ %d (RX=GPIO%d, TX=GPIO%d)",
-      linkDeviceName(), bridgeTransports(), GNSS_UART_NUM, GNSS_BAUD,
+  DBG("\n[SYS] %s via %s - %s", linkDeviceName(), bridgeTransports(),
+#if USE_NMEA_SIM
+      "NMEA SIMULATOR (no receiver)");
+#else
+      "UART1");
+#endif
+#if !USE_NMEA_SIM
+  DBG(" - UART%d @ %d (RX=GPIO%d, TX=GPIO%d)", GNSS_UART_NUM, GNSS_BAUD,
       PIN_GNSS_RX, PIN_GNSS_TX);
+#endif
   if (gnssStatus.result == GNSS_INIT_WARN)
     DBG(" - init WARN (rejected=%u, noReply=%u)\n", gnssStatus.rejected,
         gnssStatus.noReply);
@@ -354,6 +389,10 @@ void loop() {
   // If loop() hangs on a BLE notify() or a dead UART, the TWDT will
   // force a reboot so the rover comes back on its own.
   watchdogFeed();
+
+#if USE_NMEA_SIM
+  nmeaSimTick();
+#endif
 
   bool busy = pumpUplink();
   busy |= pumpDownlink();

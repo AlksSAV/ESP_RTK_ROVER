@@ -95,6 +95,30 @@ TX and RX cross over. If you get no data, swap those two first.
 
 Pinout, power, antenna and housing: **[HARDWARE.md](HARDWARE.md)**
 
+### u-blox ZED-F9P instead of the K803
+
+The bridge is receiver-agnostic, so an F9P works with the same wiring and the same phone apps.
+Build the F9P environment and the ESP32 configures the chip itself over **UBX** at boot — no
+u-center, no laptop:
+
+```powershell
+pio run -e xiao_esp32c6_f9p -t upload
+```
+
+What the boot sequence does (target firmware HPG 1.51):
+
+- probes UART1 at 115200, 38400 and 9600, so a factory-fresh chip is found as well as one
+  already configured by an earlier boot
+- moves UART1 to 115200: UBX + RTCM3 in, UBX + NMEA out
+- 1 Hz navigation rate, dynamic model for a carried pole (`GNSS_UBX_DYNMODEL`, default 3)
+- NMEA GGA/GSA/GSV/GST/RMC/VTG/ZDA at 1 Hz; GLL off to save bandwidth
+- 1 PPS on TIMEPULSE when `USE_PPS` is on
+- clears a leftover base-station TMODE and saves the configuration to flash
+
+The chip streams NMEA up to the phone exactly like the K803 does, and RTCM3 corrections written by
+the phone reach the RTK engine over the same UART. A message the receiver rejects is counted and
+reported as `GNSS WARN` in the boot log and the periodic stats line.
+
 ---
 
 ## Flash it
