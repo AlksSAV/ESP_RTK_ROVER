@@ -66,11 +66,15 @@ constexpr uint16_t kProtoRtcm3 = 0x0020;
 
 enum CmdResult : uint8_t { CMD_ACK, CMD_NAK, CMD_SILENT };
 
+// MON-VER on HPG 1.51 carries a 30-byte software version, a 10-byte hardware
+// version and up to nine 30-byte extension strings - over 300 bytes. A buffer
+// sized for the shorter answers of a ROM bootloader silently drops the frame,
+// and a real receiver then looks dead.
 struct Frame {
   uint8_t cls;
   uint8_t id;
-  uint8_t payload[128];
-  uint8_t len;
+  uint8_t payload[512];
+  uint16_t len;
 };
 
 void ubxSend(HardwareSerial &ser, uint8_t cls, uint8_t id,
@@ -96,13 +100,25 @@ void ubxSend(HardwareSerial &ser, uint8_t cls, uint8_t id,
   ser.flush();
 }
 
+struct PingResult {
+  bool answered;
+  size_t bytes;
+  uint8_t head[24];  // first bytes seen, for the boot log
+  uint8_t headLen;
+};
+
 // Reads one complete, checksum-verified UBX frame. Bytes that are not a frame
-// (the NMEA stream, a partial one) are skipped.
-bool ubxReadFrame(HardwareSerial &ser, uint32_t deadline, Frame &f) {
+// (the NMEA stream, a partial one) are skipped. collect counts every byte read
+// and keeps the first few, so a silent line, a wrong baud and a foreign
+// protocol are told apart instead of guessed.
+bool ubxReadFrame(HardwareSerial &ser, uint32_t deadline, Frame &f,
+                  PingResult *collect = nullptr) {
   uint8_t state = 0;  // 0 sync1, 1 sync2, 2 head, 3 payload, 4 ckA, 5 ckB
   uint8_t head[4];
-  uint8_t hi = 0, pi = 0;
+  uint8_t hi = 0;
+  uint16_t pi = 0;
   uint8_t ckA = 0, ckB = 0;
+  uint16_t skip = 0;  // payload bytes of a frame too large to hold
 
   while ((int32_t)(millis() - deadline) < 0) {
     if (!ser.available()) {
@@ -110,6 +126,11 @@ bool ubxReadFrame(HardwareSerial &ser, uint32_t deadline, Frame &f) {
       continue;
     }
     const uint8_t c = (uint8_t)ser.read();
+    if (collect) {
+      collect->bytes += 1;
+      if (collect->headLen < sizeof(collect->head))
+        collect->head[collect->headLen++] = c;
+    }
 
     switch (state) {
       case 0:
@@ -126,12 +147,13 @@ bool ubxReadFrame(HardwareSerial &ser, uint32_t deadline, Frame &f) {
         f.id = head[1];
         {
           const uint16_t len = (uint16_t)head[2] | ((uint16_t)head[3] << 8);
-          if (len > sizeof(f.payload)) {  // not something we can hold
-            state = 0;
+          if (len > sizeof(f.payload)) {  // too large to hold - skip it whole
+            skip = len + 2;
+            state = 6;
             hi = 0;
             break;
           }
-          f.len = (uint8_t)len;
+          f.len = len;
         }
         ckA = 0;
         ckB = 0;
@@ -156,6 +178,9 @@ bool ubxReadFrame(HardwareSerial &ser, uint32_t deadline, Frame &f) {
         if (c == ckB) return true;
         state = 0;
         break;
+      case 6:  // payload + checksum of a frame we cannot store
+        if (--skip == 0) state = 0;
+        break;
     }
   }
   return false;
@@ -166,27 +191,37 @@ bool ubxReadFrame(HardwareSerial &ser, uint32_t deadline, Frame &f) {
 // dead or wrongly configured link gives.
 CmdResult ubxCommand(HardwareSerial &ser, uint8_t cls, uint8_t id,
                      const uint8_t *payload, uint16_t len,
-                     uint32_t waitMs = GNSS_UBX_WAIT_MS) {
+                     uint32_t waitMs = GNSS_UBX_WAIT_MS,
+                     const char *name = nullptr) {
   ubxSend(ser, cls, id, payload, len);
 
   Frame f;
   const uint32_t deadline = millis() + waitMs;
+  CmdResult r = CMD_SILENT;
   while (ubxReadFrame(ser, deadline, f)) {
     if (f.cls != CLS_ACK || f.len < 2) continue;
     if (f.payload[0] != cls || f.payload[1] != id) continue;
-    if (f.id == ID_ACK) return CMD_ACK;
-    if (f.id == ID_NAK) return CMD_NAK;
+    if (f.id == ID_ACK) {
+      r = CMD_ACK;
+      break;
+    }
+    if (f.id == ID_NAK) {
+      r = CMD_NAK;
+      break;
+    }
   }
-  return CMD_SILENT;
+  if (name) DBG("[UBX] %-24s %s\n", name, r == CMD_ACK ? "ACK" : (r == CMD_NAK ? "NAK" : "no answer"));
+  return r;
 }
 
 // MON-VER poll - proves the UART is alive and speaking UBX at this baud.
-bool ubxPing(HardwareSerial &ser, uint32_t waitMs, bool verbose) {
+PingResult ubxPing(HardwareSerial &ser, uint32_t waitMs, bool verbose) {
   ubxSend(ser, CLS_MON, ID_MON_VER, nullptr, 0);
 
+  PingResult r{};
   Frame f;
   const uint32_t deadline = millis() + waitMs;
-  while (ubxReadFrame(ser, deadline, f)) {
+  while (ubxReadFrame(ser, deadline, f, &r)) {
     if (f.cls != CLS_MON || f.id != ID_MON_VER) continue;
 
     if (verbose) {
@@ -195,10 +230,10 @@ bool ubxPing(HardwareSerial &ser, uint32_t waitMs, bool verbose) {
       memcpy(sw, f.payload, n);
       sw[n] = '\0';
       DBG("[UBX] receiver firmware: %s\n", sw);
-    }
-    return true;
+    }    r.answered = true;
+    break;
   }
-  return false;
+  return r;
 }
 
 // ---- configuration messages ------------------------------------------------
@@ -213,20 +248,26 @@ bool setBaud(HardwareSerial &ser, uint32_t baud) {
   p.flags = 0;
 
   // The receiver may switch before it can answer, so no ACK is required: the
-  // caller verifies by pinging at the new rate.
+  // new rate is verified by pinging there. A port reconfiguration can take a
+  // moment, so the ping is retried before the change is called a failure.
   ubxSend(ser, CLS_CFG, 0x00, (const uint8_t *)&p, sizeof(p));
-  delay(200);
+  delay(300);
   while (ser.available()) ser.read();
   ser.updateBaudRate(baud);
-  delay(100);
-  return ubxPing(ser, GNSS_UBX_PROBE_MS, false);
+  delay(150);
+  for (uint8_t i = 0; i < 3; ++i) {
+    if (ubxPing(ser, GNSS_UBX_PROBE_MS, false).answered) return true;
+    delay(200);
+  }
+  return false;
 }
 
 bool setRate(HardwareSerial &ser, uint16_t periodMs) {
   const uint8_t p[6] = {(uint8_t)(periodMs & 0xFF), (uint8_t)(periodMs >> 8),
                         0x01, 0x00,   // navRate: 1 measurement per solution
                         0x01, 0x00};  // timeRef: GPS time
-  return ubxCommand(ser, CLS_CFG, 0x08, p, sizeof(p)) == CMD_ACK;
+  return ubxCommand(ser, CLS_CFG, 0x08, p, sizeof(p), GNSS_UBX_WAIT_MS,
+                    "CFG-RATE") == CMD_ACK;
 }
 
 // CFG-NAV5, mask bit 0 = apply dynModel only, every other field left alone.
@@ -234,7 +275,8 @@ bool setDynModel(HardwareSerial &ser, uint8_t dynModel) {
   uint8_t p[36] = {};
   p[0] = 0x01;
   p[2] = dynModel;
-  return ubxCommand(ser, CLS_CFG, 0x24, p, sizeof(p)) == CMD_ACK;
+  return ubxCommand(ser, CLS_CFG, 0x24, p, sizeof(p), GNSS_UBX_WAIT_MS,
+                    "CFG-NAV5") == CMD_ACK;
 }
 
 // CFG-MSG (8-byte form): class, id, rateDDC, rateUART1, rateUART2, rateUSB,
@@ -264,35 +306,37 @@ bool setTimePulse(HardwareSerial &ser) {
   // polarity 0 = rising edge.
   const uint32_t flags = 0x0000003Fu;
   memcpy(&p[28], &flags, 4);
-  return ubxCommand(ser, CLS_CFG, 0x31, p, sizeof(p)) == CMD_ACK;
+  return ubxCommand(ser, CLS_CFG, 0x31, p, sizeof(p), GNSS_UBX_WAIT_MS,
+                    "CFG-TP5") == CMD_ACK;
 }
 #endif
 
 // CFG-VALSET: version 0, layers RAM|BBR|Flash, no transaction, then key+value.
 // Used for settings whose classic message is rejected on HPG 1.50+.
 bool valsetU1(HardwareSerial &ser, uint32_t key, uint8_t value,
-              uint32_t waitMs = GNSS_UBX_WAIT_MS) {
+              const char *name, uint32_t waitMs = GNSS_UBX_WAIT_MS) {
   uint8_t p[9] = {0x00, 0x07, 0x00, 0x00};
   memcpy(&p[4], &key, 4);
   p[8] = value;
-  return ubxCommand(ser, CLS_CFG, 0x8A, p, sizeof(p), waitMs) == CMD_ACK;
+  return ubxCommand(ser, CLS_CFG, 0x8A, p, sizeof(p), waitMs, name) == CMD_ACK;
 }
 
 // CFG-TMODE3 with flags 0 = no base position, i.e. plain rover.
 bool clearBaseModeLegacy(HardwareSerial &ser) {
   uint8_t p[20] = {};  // version 0, flags 0 = disabled
-  return ubxCommand(ser, CLS_CFG, 0x71, p, sizeof(p)) == CMD_ACK;
+  return ubxCommand(ser, CLS_CFG, 0x71, p, sizeof(p), GNSS_UBX_WAIT_MS,
+                    "CFG-TMODE3") == CMD_ACK;
 }
 
 // CFG-TMODE-MODE = 0 (disabled) through CFG-VALSET, the path HPG 1.50+ wants.
 bool clearBaseModeValset(HardwareSerial &ser) {
-  return valsetU1(ser, 0x20030001u, 0x00);
+  return valsetU1(ser, 0x20030001u, 0x00, "VALSET TMODE=0");
 }
 
 // CFG-HW-ANT-CFG-VOLTCTRL = 1: feed the active antenna's LNA. Without it the
 // BT-800D gets no bias voltage and the rover sees no satellites.
 bool enableAntennaPower(HardwareSerial &ser) {
-  return valsetU1(ser, 0x10A3002Eu, 0x01);
+  return valsetU1(ser, 0x10A3002Eu, 0x01, "VALSET ANT-VOLTCTRL");
 }
 
 // CFG-CFG save of everything. NAKed or ignored on some HPG 1.51 builds, where
@@ -302,10 +346,13 @@ bool saveConfig(HardwareSerial &ser) {
   const uint32_t saveMask = 0x0000FFFFu;
   memcpy(&p[4], &saveMask, 4);
   p[12] = 0x17;  // BBR + Flash + EEPROM + SPI flash
-  if (ubxCommand(ser, CLS_CFG, 0x09, p, sizeof(p), 1000) == CMD_ACK) return true;
+  if (ubxCommand(ser, CLS_CFG, 0x09, p, sizeof(p), 1000, "CFG-CFG save") ==
+      CMD_ACK)
+    return true;
 
   const uint8_t vs[4] = {0x00, 0x04, 0x00, 0x00};  // layer Flash, no keys
-  return ubxCommand(ser, CLS_CFG, 0x8A, vs, sizeof(vs), 1000) == CMD_ACK;
+  return ubxCommand(ser, CLS_CFG, 0x8A, vs, sizeof(vs), 1000,
+                    "VALSET save") == CMD_ACK;
 }
 
 // NMEA sentences the phone side expects. GLL is not read by any GIS app here
@@ -328,29 +375,62 @@ GnssInitStatus gnssInit(HardwareSerial &ser) {
   DBG("\n[GNSS] ZED-F9P rover init (UBX)\n");
 
   // ---- 1. find the receiver -------------------------------------------------
-  // Factory default is 38400; a unit configured by an earlier boot of this
-  // firmware is already at GNSS_BAUD. Target rate first, so our own rover costs
-  // no probing.
-  const uint32_t kRates[] = {GNSS_BAUD, 38400, 9600};
+  // u-blox units turn up at 38400 from the factory, at 115200 after an earlier
+  // boot of this firmware, and at whatever u-center last wrote. Every standard
+  // rate is tried and the byte count of each attempt is printed, so a silent
+  // line, a wrong baud and a foreign protocol are told apart instead of guessed.
+  //
+  // The scan is repeated: the receiver boots its own firmware in a second or
+  // two, and a single pass started too early finds a silent line and gives up
+  // on a perfectly healthy unit.
+  const uint32_t kRates[] = {GNSS_BAUD, 38400, 9600,  230400,
+                             57600,     19200, 4800};
   uint32_t found = 0;
-  for (size_t i = 0; i < sizeof(kRates) / sizeof(kRates[0]); ++i) {
-    ser.updateBaudRate(kRates[i]);
-    delay(50);
-    while (ser.available()) ser.read();
-    if (ubxPing(ser, GNSS_UBX_PROBE_MS, false)) {
-      found = kRates[i];
-      break;
+  for (uint8_t pass = 0; pass < 2 && !found; ++pass) {
+    if (pass) delay(1200);  // let a receiver that is still booting come up
+    for (size_t i = 0; i < sizeof(kRates) / sizeof(kRates[0]); ++i) {
+      ser.updateBaudRate(kRates[i]);
+      delay(50);
+      while (ser.available()) ser.read();
+      // Three polls per rate: one lost frame must not condemn a rate.
+      PingResult best{};
+      uint8_t hits = 0;
+      for (uint8_t t = 0; t < 3; ++t) {
+        const PingResult one = ubxPing(ser, GNSS_UBX_PROBE_MS, false);
+        if (one.answered) {
+          best = one;
+          ++hits;
+        } else if (t == 0 && !best.bytes) {
+          best = one;  // keep first result for logging
+        }
+      }
+      if (hits) {
+        found = kRates[i];
+        break;
+      }
+      if (pass == 0 && best.bytes) {
+        char text[sizeof(best.head) + 1];
+        size_t n = 0;
+        for (uint8_t k = 0; k < best.headLen; ++k) {
+          const uint8_t b = best.head[k];
+          text[n++] = (b >= 0x20 && b < 0x7F) ? (char)b : '.';
+        }
+        text[n] = '\0';
+        DBG("[GNSS] %6lu baud: %u byte(s) \"%s\"\n", (unsigned long)kRates[i],
+            (unsigned)best.bytes, text);
+      }
     }
   }
 
   if (!found) {
     st.result = GNSS_INIT_NO_REPLY;
     st.noReply = 1;
-    DBG("[GNSS] NO REPLY - no UBX answer at %lu/38400/9600, init aborted\n",
-        (unsigned long)GNSS_BAUD);
+    DBG("[GNSS] NO REPLY - nothing on UART1 at any standard rate, init "
+        "aborted\n");
     return st;
   }
   DBG("[GNSS] receiver answered at %lu baud\n", (unsigned long)found);
+  ubxPing(ser, GNSS_UBX_PROBE_MS, true);  // say what firmware answered
 
   // ---- 2. move to GNSS_BAUD and set the protocol masks ----------------------
   // Always sent, even when the baud already matches: a unit touched by u-center
@@ -369,7 +449,6 @@ GnssInitStatus gnssInit(HardwareSerial &ser) {
 
   while (ser.available()) ser.read();
   ubxPing(ser, GNSS_UBX_PROBE_MS, true);
-
   // ---- 3. rover configuration ----------------------------------------------
   if (!setRate(ser, 1000)) ++st.rejected;  // 1 Hz
   if (!setDynModel(ser, GNSS_UBX_DYNMODEL)) ++st.rejected;
