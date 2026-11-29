@@ -198,7 +198,7 @@ def main():
     for s in ("GPGGA", "GPGST", "GPGSA", "GPGSV", "BESTPOSA"):
         send(f"LOG COM1 {s} ONTIME 1", 0.6)
     print("  NMEA logs + BESTPOSA re-enabled, switching port to AUTO...")
-    send("INTERFACEMODE COM1 AUTO AUTO ON", 1.5)
+    send("INTERFACEMODE COM3 AUTO NMEA ON", 1.5)
 
     state = {"raw": [], "gga": [], "last": None, "bestpos": None, "bestpos_list": []}
     stats = {"bytes": 0}

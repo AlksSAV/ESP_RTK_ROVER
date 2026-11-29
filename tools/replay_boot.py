@@ -6,7 +6,12 @@ Reports accepted / rejected / silent per command and the resulting verdict.
 
 Nothing is persisted unless SAVECONFIG lands, and that is reported explicitly.
 
-Usage: python tools/replay_boot.py COM13
+Usage: python tools/replay_boot.py COM13 [COM3]
+
+The second argument is the receiver port the ESP32 is wired to (GNSS_CMD_PORT,
+COM3 by default). The adapter usually sits on a different port, and commands
+that name a port reach it remotely - which is exactly the mismatch that left
+the rover configuring COM1 while the ESP32 listened on COM3.
 """
 import sys
 import time
@@ -16,28 +21,36 @@ import serial
 BAUD = 115200
 WAIT_MS = 0.6  # GNSS_CMD_WAIT_MS
 
-# (command, expect_reply, max_retries) - keep in sync with src/gnss_init.cpp
-COMMANDS = [
-    ("UNLOGALL COM1", True, 2),
-    ("UNLOGALL COM2", False, 1),
-    ("UNLOGALL COM3", False, 1),
-    ("FIX NONE", True, 1),
-    ("SET APPSCENE Survey", True, 2),
-    ("UNLOCKOUTALL", True, 1),
-    ("RTKSOURCE RTCMV3 ANY", True, 1),
-    ("SET SIGNAL SBAS OFF", True, 1),
-    ("LOG COM1 GPGGA ONTIME 1", True, 1),
-    ("LOG COM1 GPGST ONTIME 1", True, 1),
-    ("LOG COM1 GPGSA ONTIME 1", True, 1),
-    ("LOG COM1 GPGSV ONTIME 1", True, 1),
-    ("LOG COM1 GPRMC ONTIME 1", True, 1),
-    ("LOG COM1 GPVTG ONTIME 1", True, 1),
-    ("LOG COM1 GPZDA ONTIME 1", True, 1),
-    ("LOG COMCONFIG", True, 1),
-    ("PPSCONTROL ENABLE POSITIVE 1 1000 1", True, 1),
-    ("SAVECONFIG", True, 1),
-    ("INTERFACEMODE COM1 AUTO AUTO ON", False, 1),
-]
+
+def commands(port):
+    # (command, expect_reply, max_retries) - keep in sync with src/gnss_init.cpp
+    return [
+        ("UNLOGALL " + port, True, 2),
+        ("UNLOGALL COM2", False, 1),
+        ("UNLOGALL COM3", False, 1),
+        ("FIX NONE", True, 1),
+        ("SET APPSCENE Survey", True, 2),
+        ("UNLOCKOUTALL", True, 1),
+        ("RTKSOURCE RTCMV3 ANY", True, 1),
+        ("SET SIGNAL SBAS OFF", True, 1),
+        ("LOG %s GPGGA ONTIME 1" % port, True, 1),
+        ("LOG %s GPGST ONTIME 1" % port, True, 1),
+        ("LOG %s GPGSA ONTIME 1" % port, True, 1),
+        ("LOG %s GPGSV ONTIME 1" % port, True, 1),
+        ("LOG %s GPRMC ONTIME 1" % port, True, 1),
+        ("LOG %s GPVTG ONTIME 1" % port, True, 1),
+        ("LOG %s GPZDA ONTIME 1" % port, True, 1),
+        ("LOG COMCONFIG", True, 1),
+        # USE_PPS is 0 in the firmware by default, so PPSCONTROL is not sent
+        # there either. It is sent here because a bench run can confirm the
+        # receiver accepts it before anyone wires a pulse.
+        ("PPSCONTROL ENABLE POSITIVE 1 1000 1", True, 1),
+        ("SAVECONFIG", True, 1),
+        # The second mode word is the port OUTPUT. AUTO AUTO leaves TxType 27
+        # and the receiver then emits no NMEA - see COMMANDS.md.
+        ("INTERFACEMODE %s AUTO NMEA ON" % port, False, 1),
+    ]
+
 
 NONE, OK, REJECTED = "NONE", "OK", "REJECTED"
 
@@ -72,9 +85,12 @@ def main():
         print(__doc__)
         return 1
     port = sys.argv[1]
+    # The receiver port the ESP32 is wired to (GNSS_CMD_PORT in src/config.h).
+    gnss_port = sys.argv[2] if len(sys.argv) > 2 else "COM3"
 
     ser = serial.Serial(port, BAUD, timeout=0.05)
-    print(f"replaying the boot sequence on {port} @{BAUD} 8N1\n")
+    print(f"replaying the boot sequence on {port} @{BAUD} 8N1")
+    print(f"receiver port under test: {gnss_port}\n")
 
     # preamble, exactly as gnssInit()
     send(ser, "INTERFACEMODE COMPASS COMPASS ON", 1.0)
@@ -90,7 +106,7 @@ def main():
     silent = 0
     rows = []
 
-    for cmd, expect_reply, max_retries in COMMANDS:
+    for cmd, expect_reply, max_retries in commands(gnss_port):
         r = NONE
         for _ in range(max_retries):
             r, text = send(ser, cmd, WAIT_MS)

@@ -59,7 +59,7 @@ unit does not support is rejected, not silently ignored — check the reply.
 
 ## How the receiver talks
 
-- **Transport:** COM1, `115200 8N1`, 3.3 V LVTTL.
+- **Transport:** the port the ESP32 sits on (COM3 on this board), `115200 8N1`, 3.3 V LVTTL.
 - **Syntax:** abbreviated ASCII, one command per line, case-insensitive in practice.
 - **Terminator:** `\r\n` (CRLF). The firmware appends it; a terminal set to LF-only will hang
   with no reply.
@@ -100,20 +100,38 @@ and flags failures:
     ^^ REJECTED: SET APPSCENE Survey
 ```
 
-> `GNSS_CMD_PORT` in `src/config.h` is **the receiver's own port name** (`COM1`), i.e. the
-> physical port your ESP32 is wired to. It has nothing to do with a Windows COM port number.
+> `GNSS_CMD_PORT` in `src/config.h` is **the receiver's own port name**, i.e. the physical port
+> your ESP32 is wired to. It has nothing to do with a Windows COM port number. On this board the
+> ESP32 sits on the receiver's **COM3**, so that is the default; the tables below spell the name
+> out per command. Get it wrong and commands are still answered `OK!` - they just configure a
+> port nothing is listening to. The receiver names the port it answered from
+> (`OK! Command accepted! Port: COM3.`), which is how the mismatch shows up.
 
 ---
 
 ## The point of no return
 
 ```
-INTERFACEMODE COM1 AUTO AUTO ON
+INTERFACEMODE COM3 AUTO NMEA ON
 ```
 
-This puts COM1 into **differential auto-detect**: the port starts interpreting incoming bytes
-as RTCM corrections rather than as ASCII commands. That is exactly what an RTK rover needs —
-and it means **the port stops accepting commands**.
+The third word puts the port into **differential auto-detect on input**: it starts interpreting
+incoming bytes as RTCM corrections rather than as ASCII commands. That is exactly what an RTK
+rover needs — and it means **the port stops accepting commands**.
+
+The fourth word is the **output** mode. It is not a repeat of the third: `AUTO AUTO` leaves the
+port itself in auto-detect on transmit and the receiver then emits **no NMEA at all** — the
+bridge comes up and streams nothing. Measured on COM3 of this board with `LOG COMCONFIG`:
+
+| Command | RxType (input) | TxType (output) | NMEA out |
+|---|---|---|---|
+| `INTERFACEMODE COM3 COMPASS COMPASS ON` | 1 | 1 | yes |
+| `INTERFACEMODE COM3 AUTO AUTO ON` | 27 | **27** | **no** |
+| `INTERFACEMODE COM3 AUTO NMEA ON` | 27 | 40 | yes |
+
+`RxType` / `TxType` are the port's input and output mode, and `LOG COMCONFIG` prints them — that
+is how the difference was found. A rover wants **corrections in, NMEA out**, so the shipped
+sequence uses `AUTO NMEA ON`.
 
 Consequences:
 
@@ -151,17 +169,17 @@ previous session or a firmware experiment did to it.
 | 8 | `UNLOCKOUTALL` | Re-enable every satellite/constellation the base config may have locked out. | ✅ |
 | 9 | `RTKSOURCE RTCMV3 ANY` | Accept RTCM3 from any base station. Without this a station-specific ID silently discards corrections from other stations. Idempotent, accepted on FW 7.4.6. | ✅ |
 | 10 | `SET SIGNAL SBAS OFF` | A rover is corrected over RTCM, not by a geostationary SBAS satellite; left enabled, SBAS can pull the solution to quality 2 and compete with the RTCM path. Only this spelling is accepted on 7.4.6. See V3.1 §2.2.24. | ✅ |
-| 11 | `LOG COM1 GPGGA ONTIME 1` | Position, fix quality, sats, HDOP, altitude, **correction age**, base ID. The single most important sentence — NTRIP clients also echo it back to the caster. | ✅ |
-| 12 | `LOG COM1 GPGST ONTIME 1` | Position-error statistics: σ latitude / σ longitude / σ altitude. This is where "6 mm" comes from. | ✅ |
-| 13 | `LOG COM1 GPGSA ONTIME 1` | Active satellites, PDOP / HDOP / VDOP. | ✅ |
-| 14 | `LOG COM1 GPGSV ONTIME 1` | Satellites in view with SNR. Useful for siting; the bulkiest sentence by far. | ✅ |
-| 15 | `LOG COM1 GPRMC ONTIME 1` | Recommended minimum: position, speed, course, date. Some apps refuse to start without it. | ✅ |
-| 16 | `LOG COM1 GPVTG ONTIME 1` | Course and speed over ground. | ✅ |
-| 17 | `LOG COM1 GPZDA ONTIME 1` | UTC date and time. Lets an app set the device clock from GNSS. | ✅ |
+| 11 | `LOG COM3 GPGGA ONTIME 1` | Position, fix quality, sats, HDOP, altitude, **correction age**, base ID. The single most important sentence — NTRIP clients also echo it back to the caster. | ✅ |
+| 12 | `LOG COM3 GPGST ONTIME 1` | Position-error statistics: σ latitude / σ longitude / σ altitude. This is where "6 mm" comes from. | ✅ |
+| 13 | `LOG COM3 GPGSA ONTIME 1` | Active satellites, PDOP / HDOP / VDOP. | ✅ |
+| 14 | `LOG COM3 GPGSV ONTIME 1` | Satellites in view with SNR. Useful for siting; the bulkiest sentence by far. | ✅ |
+| 15 | `LOG COM3 GPRMC ONTIME 1` | Recommended minimum: position, speed, course, date. Some apps refuse to start without it. | ✅ |
+| 16 | `LOG COM3 GPVTG ONTIME 1` | Course and speed over ground. | ✅ |
+| 17 | `LOG COM3 GPZDA ONTIME 1` | UTC date and time. Lets an app set the device clock from GNSS. | ✅ |
 | 18 | `LOG COMCONFIG` | Dump the port configuration to the boot log — **while the port still answers**. See V3.1 §3.2.2.1. | ✅ |
 | 19 | `PPSCONTROL ENABLE POSITIVE 1 1000 1` | 1 Hz time pulse on the PPS pin, read by the ESP32. Sent only when `USE_PPS` is on; a unit without PPS answers `Invalid` and the rejection lands in the WARN count on purpose. See V3.1 §2.2.15. | ✅ |
 | 20 | `SAVECONFIG` | Persist configuration to non-volatile memory. See V3.1 §2.2.22. **Must come before `INTERFACEMODE`** — see the note below. | ✅ |
-| 21 | `INTERFACEMODE COM1 AUTO AUTO ON` | Enable differential auto-detect. RTCM3 from the phone now reaches the RTK engine. [Point of no return](#the-point-of-no-return). | ✅ |
+| 21 | `INTERFACEMODE COM3 AUTO NMEA ON` | Enable differential auto-detect. RTCM3 from the phone now reaches the RTK engine. [Point of no return](#the-point-of-no-return). | ✅ |
 
 > **INS / dead-reckoning is deliberately absent.** An earlier revision of this firmware sent
 > `INSCONTROL ENABLE` and `SET SMOOTHEDDR ON`. They are gone: the K803 has an IMU but no tilt
@@ -480,15 +498,19 @@ INTERFACEMODE <port> <input-mode> <output-mode> <switch>
 
 | Command | Effect | |
 |---|---|---|
-| `INTERFACEMODE COM1 AUTO AUTO ON` | Auto-detect on both directions — RTCM3 corrections in, logs out. **Rover mode.** | ✅ |
+| `INTERFACEMODE COM3 AUTO NMEA ON` | RTCM auto-detect **in**, NMEA **out**. **Rover mode - the one this firmware sends.** | ✅ |
 | `INTERFACEMODE COMPASS COMPASS ON` | Back to the ComNav protocol so ASCII commands are parsed again. **The escape hatch.** | ✅ |
-| `INTERFACEMODE COM1 RTCMV3 RTCMV3 ON` | Explicit: RTCM3 in and out. Use if `AUTO` misbehaves on your build | 🔷 |
+| `INTERFACEMODE COM1 AUTO AUTO ON` | Auto-detect in **and** out. Measured on this board: `TxType` goes to 27 and the port emits no NMEA. **Not rover mode.** | ✅ |
+| `INTERFACEMODE COM1 RTCMV3 RTCMV3 ON` | Explicit: RTCM3 in and out. Use if `AUTO` misbehaves on your build | 🔖 |
 
 With `AUTO` on the receive side, the RTCM3 stream your phone forwards is detected and fed to
 the RTK engine with no further configuration. That is the entire correction path.
 
-> V3.1 §2.2.10: `input-mode` can be `NONE`, `RTCMV3`, `AUTO`, `COMPASS`. `output-mode`
-> remains in universal mode regardless of this command.
+> V3.1 §2.2.10 says `output-mode` "remains in universal mode regardless of this command", and
+> lists `input-mode` as `NONE`, `RTCMV3`, `AUTO`, `COMPASS`. The input half holds; the output
+> half does not. On FW 7.4.6 the output word changes `TxType` in `LOG COMCONFIG` (27 for `AUTO`,
+> 40 for `NMEA`, 1 for `COMPASS`), and with `TxType` 27 no NMEA reaches the phone. Trust
+> `LOG COMCONFIG` over that sentence.
 
 > ⚠️ **Probe it on your own unit before trusting rover mode.** On some firmware builds a bare
 > `INTERFACEMODE`, and `LOG INTERFACEMODE` / `LOG COM1 INTERFACEMODE`, answer
@@ -497,13 +519,13 @@ the RTK engine with no further configuration. That is the entire correction path
 > the keyword bare (`FIX POSITION` bare also answers `OK!`), so `Invalid key word` on the bare
 > form proves nothing.
 >
-> Practical consequence: if `INTERFACEMODE … AUTO AUTO ON` turns out to be unsupported on your
+> Practical consequence: if `INTERFACEMODE … AUTO NMEA ON` turns out to be unsupported on your
 > firmware, RTCM3 from the phone will not reach the RTK engine and you will never get
 > `GGA` quality `4` — the boot log will show `REJECTED` on that line. Read the boot log once
 > before trusting rover mode.
 
 > **What `AUTO` actually does to the port, measured on 7.4.6.** After
-> `INTERFACEMODE COM1 AUTO AUTO ON` the port parses **no** ASCII: a valid command and a garbage
+> `INTERFACEMODE COM1 AUTO NMEA ON` the port parses **no** ASCII: a valid command and a garbage
 > keyword both draw silence, while in `COMPASSNAV` the same garbage answers
 > `Error! Invalid key word!`. The single exception is `INTERFACEMODE COMPASS COMPASS ON`, which
 > is still honoured — that is the escape hatch, and it is why recovery works at all.
@@ -689,7 +711,7 @@ sentences, an app that stutters. If you see that, cut `GSV` first.
 
 ## RTCM input
 
-Nothing to configure — `INTERFACEMODE COM1 AUTO AUTO ON` auto-detects the stream. What the
+Nothing to configure — `INTERFACEMODE COM3 AUTO NMEA ON` auto-detects the stream. What the
 receiver expects from a caster:
 
 | Command | Effect | |
@@ -743,7 +765,7 @@ result: 136 epochs SINGLE -> 16 epochs RTK FLOAT, GGA age 1.0 s, ref station 000
 
 Two conclusions worth keeping:
 
-- **The bridge's job is proven.** `INTERFACEMODE … AUTO AUTO ON`, `0xD3` auto-detect, the
+- **The bridge's job is proven.** `INTERFACEMODE … AUTO NMEA ON`, `0xD3` auto-detect, the
   length field and the CRC-24Q check all work on real corrections — the receiver advances to
   FLOAT, so the corrections are reaching the RTK engine.
 - **MSM5 is enough.** Full carrier phase, not just code. A mount point serving MSM4 or higher
@@ -776,7 +798,7 @@ static const Cmd kCommands[] = {
     {"LOG " GNSS_CMD_PORT " GPGGA ONTIME 1", true, 1},
     ...
     {"SAVECONFIG", true, 1},                                      // before the switch
-    {"INTERFACEMODE " GNSS_CMD_PORT " AUTO AUTO ON", false, 1},   // LAST
+    {"INTERFACEMODE " GNSS_CMD_PORT " AUTO NMEA ON", false, 1},   // LAST
 };
 ```
 
@@ -790,7 +812,7 @@ Each entry carries three fields:
 
 Rules:
 
-1. `INTERFACEMODE … AUTO AUTO ON` is the **last command the receiver can still hear.**
+1. `INTERFACEMODE … AUTO NMEA ON` is the **last command the receiver can still hear.**
    Anything after it is shouted into a port that is no longer listening. `SAVECONFIG` sits
    directly above it for exactly this reason.
 2. Add diagnostics before `LOG COMCONFIG`, not after.
@@ -835,7 +857,7 @@ to diagnose a receiver that will not talk to the ESP32.
 6. Explore. Then put whatever you settled on into `kCommands[]` and let the ESP32 do it
    every boot.
 
-> With `INTERFACEMODE COM1 AUTO AUTO ON` already active from a previous session, the first
+> With `INTERFACEMODE COM1 AUTO NMEA ON` already active from a previous session, the first
 > command will appear to do nothing. Send the `COMPASS` line first — it is exactly why the
 > firmware sends it too.
 
@@ -896,7 +918,7 @@ link is fine and only those commands are unsupported.
 
 ## Gotchas
 
-- **Order is load-bearing.** `INTERFACEMODE … AUTO AUTO ON` last, always.
+- **Order is load-bearing.** `INTERFACEMODE … AUTO NMEA ON` last, always.
 - **`FIX NONE` is not optional.** A leftover base coordinate silently prevents a rover
   solution, and the failure looks like "RTK never fixes" rather than like a configuration
   error.

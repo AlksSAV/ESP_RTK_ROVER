@@ -134,8 +134,12 @@
 // The receiver must be configured to output PPS (PPSCONTROL ENABLE ...).
 // Frequency (Hz) is reported in the periodic stats line on the USB console.
 // Not needed for basic GIS work; useful for debugging and time-sync projects.
+//
+// Off by default: with no pulse wired to PIN_PPS the floating input reads as a
+// few hundred Hz of noise, which makes the stats line lie about a time
+// reference the rover does not have. Turn this on together with the wire.
 #ifndef USE_PPS
-#define USE_PPS 1
+#define USE_PPS 0
 #endif
 #ifndef PIN_PPS
 #define PIN_PPS 2  // GPIO2 / D2 / A2 - interrupt-capable pin on XIAO ESP32-C6

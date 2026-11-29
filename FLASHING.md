@@ -169,9 +169,9 @@ USB re-enumerates.
 [>] UNLOGALL COM1
 [<] $command,UNLOGALL COM1,response: OK*…
 …
-[>] INTERFACEMODE COM1 AUTO AUTO ON
-[<] $command,INTERFACEMODE COM1 AUTO AUTO ON,response: OK*…
-[GNSS] init done - COM1 is in RTCM auto-detect mode
+[>] INTERFACEMODE COM3 AUTO NMEA ON
+[<] $command,INTERFACEMODE COM3 AUTO NMEA ON,response: OK*…
+[GNSS] init done - COM3 is in RTCM auto-detect mode
 [BLE] advertising as "ESP32-RTK-4AAE" (xx:xx:xx:xx:4a:ae)
 [SYS] watchdog 5000 ms
 [SYS] ESP32-RTK-4AAE via BLE - UART1 @ 115200 (RX=GPIO17, TX=GPIO16)
@@ -218,7 +218,7 @@ watchdog — a 5-second timer that forces a restart when `loop()` stops returnin
 [SYS] previous run ended by watchdog reset (loop() hung)
 [GNSS] K803 rover init on COM1
 …
-[GNSS] init done - COM1 is in RTCM auto-detect mode
+[GNSS] init done - COM3 is in RTCM auto-detect mode
 [BLE] advertising as "ESP32-RTK-4AAE" (xx:xx:xx:xx:4a:ae)
 [SYS] watchdog 5000 ms
 [SYS] ESP32-RTK-4AAE via BLE - UART1 @ 115200 (RX=GPIO17, TX=GPIO16)

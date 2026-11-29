@@ -421,7 +421,7 @@ is typically not asserted before then.
 4. Add the **ESP TX → receiver RX** wire and reboot. Commands should now be accepted; watch
    for `REJECTED` lines (see [COMMANDS.md](COMMANDS.md)). Nothing in the shipped sequence is
    IMU-related any more, so **no line should be rejected on a plain K803**. A rejection on
-   `INTERFACEMODE COM1 AUTO AUTO ON` is the one to take seriously — see
+   `INTERFACEMODE COM3 AUTO NMEA ON` is the one to take seriously — see
    [COMMANDS.md → Interface mode](COMMANDS.md#interface-mode-and-differential-input).
 5. Connect the antenna and take it outside. Within a minute the `[STAT]` line should show real
    traffic:
