@@ -38,7 +38,7 @@ struct Cmd {
   uint8_t maxRetries;
 };
 
-// Order matters. INTERFACEMODE ... AUTO AUTO ON is the point of no return: it
+// Order matters. INTERFACEMODE ... AUTO NMEA ON is the point of no return: it
 // puts the port into RTCM auto-detect, after which it no longer parses ASCII,
 // so every LOG and every setting has to be in place before it.
 //
@@ -101,7 +101,13 @@ static const Cmd kCommands[] = {
     {"SAVECONFIG", true, 1},  // (V3.1 2.2.22) persist config
 
     // LAST - after this the port no longer takes commands
-    {"INTERFACEMODE " GNSS_CMD_PORT " AUTO AUTO ON", false, 1},  // (V3.1 2.2.10)
+    //
+    // The second argument is the port's OUTPUT mode, not a repeat of the first.
+    // Measured on COM3 via LOG COMCONFIG: "AUTO AUTO" leaves TxType at 27
+    // (auto) and the receiver then emits no NMEA at all - the bridge comes up
+    // and streams nothing. "AUTO NMEA" gives RxType 27 (RTCM auto-detect in)
+    // with TxType 40 (NMEA out), which is what a rover needs.
+    {"INTERFACEMODE " GNSS_CMD_PORT " AUTO NMEA ON", false, 1},  // (V3.1 2.2.10)
 };
 
 static char resp[1024];  // LOG VERSION can exceed 512 bytes on some firmwares

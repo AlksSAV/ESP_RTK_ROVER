@@ -75,8 +75,12 @@
 #endif
 
 // The receiver port this ESP32 UART is wired to - LOG targets and the final
-// INTERFACEMODE name it. Not the PC's COM port.
-#define GNSS_CMD_PORT "COM1"
+// INTERFACEMODE name it. Not the PC's COM port. Check it in the boot log: the
+// receiver answers "Command accepted! Port: COMn." and a mismatch shows up as
+// commands that are accepted but land on a port nothing is listening to.
+#ifndef GNSS_CMD_PORT
+#define GNSS_CMD_PORT "COM3"
+#endif
 
 // Per-command settle time. The whole sequence costs roughly
 // 2 s + (commands x this), so ~13 s of boot before the bridge comes up.
