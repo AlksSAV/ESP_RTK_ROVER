@@ -310,33 +310,40 @@ receiver that answers every ping can still stream nothing.
 ## Publishing your own installer page (maintainers)
 
 ESP Web Tools wants one **merged** binary plus a small JSON manifest, served over HTTPS.
-This repo publishes exactly one: the XIAO ESP32C6 BLE build. Everything lives in `install/`.
+This repo publishes two, one per receiver, both for the same board: the ComNav K803 build and
+the u-blox ZED-F9P build. Everything lives in `install/`.
 
 ### 1. Build
 
 ```powershell
-pio run -e xiao_esp32c6_ble
+pio run -e xiao_esp32c6_ble -e xiao_esp32c6_f9p
 ```
 
-### 2. Take the merged image
+### 2. Take the merged images
 
-PlatformIO already produces one — no `esptool merge_bin` step needed:
+PlatformIO already produces one per environment — no `esptool merge_bin` step needed:
 
 ```powershell
 copy .pio\build\xiao_esp32c6_ble\firmware.factory.bin install\firmware\xiao-c6-ble.bin
+copy .pio\build\xiao_esp32c6_f9p\firmware.factory.bin install\firmware\xiao-c6-f9p.bin
 ```
 
 `firmware.factory.bin` is bootloader + partition table + application pre-merged, flashable at
-offset `0`. Verify it before publishing: **byte 0 must be `0xE9`** on the C6, because its
+offset `0`. Verify both before publishing: **byte 0 must be `0xE9`** on the C6, because its
 bootloader lives at `0x0`.
 
 ```powershell
 '0x{0:X2}' -f [System.IO.File]::ReadAllBytes('install\firmware\xiao-c6-ble.bin')[0]
+'0x{0:X2}' -f [System.IO.File]::ReadAllBytes('install\firmware\xiao-c6-f9p.bin')[0]
 ```
 
-### 3. Manifest
+`tools/inspect_firmware.py` checks both images at once — magic byte, the dashboard embedded
+byte for byte, and that each copy in `install/firmware/` matches the build it came from. Run it
+before committing; it exits non-zero when any image is stale.
 
-`install/manifest-xiao-c6-ble.json`:
+### 3. Manifests
+
+One manifest per image. `install/manifest-xiao-c6-ble.json`:
 
 ```json
 {
@@ -370,6 +377,11 @@ it clears whatever partition layout the board arrived with.
   <span slot="unsupported">Use Chrome or Edge on desktop.</span>
   <span slot="not-allowed">This page must be served over HTTPS.</span>
 </esp-web-install-button>
+
+<esp-web-install-button manifest="manifest-xiao-c6-f9p.json">
+  <span slot="unsupported">Use Chrome or Edge on desktop.</span>
+  <span slot="not-allowed">This page must be served over HTTPS.</span>
+</esp-web-install-button>
 ```
 
 The `unsupported` and `not-allowed` slots are worth filling in — without them, Safari and
@@ -377,7 +389,8 @@ Firefox users see a button that simply does nothing.
 
 > **Publish one board, not five.** The image is keyed to a specific chip *and* a specific
 > pinout. The XIAO ESP32C6 is a single, known, unambiguous board, so a prebuilt image is
-> safe.
+> safe. Both images here are for that one board and differ only in how the receiver is
+> configured at boot, so the page asks for the **receiver**, not for the board.
 
 ### 5. Publish
 
@@ -387,7 +400,28 @@ GitHub Pages is already serving this repo from **`main` / root**, so committing 
 [dashboard](https://alkssav.github.io/ESP_RTK_ROVER/web/rtk-monitor.html).
 
 Serve the manifest and the `.bin` from the **same origin** as the page, or configure CORS.
-Bump `version` in the manifest on every release so returning users are offered the update.
+Bump `version` in **both** manifests on every release so returning users are offered the update.
+
+### 6. Tag and publish the release
+
+The installer page is the *how*; a GitHub Release is the *what* — a pinned, downloadable copy of
+the two images with notes describing them. Tag the commit that holds the images, not an earlier
+one, so the release and the installer cannot drift apart:
+
+```powershell
+git tag -fa v1.0.0 -m "ESP_RTK_ROVER 1.0.0"
+git push origin main v1.0.0
+
+gh release create v1.0.0 `
+  install/firmware/xiao-c6-ble.bin `
+  install/firmware/xiao-c6-f9p.bin `
+  --title "ESP_RTK_ROVER v1.0.0" --notes-file RELEASE_NOTES.md
+```
+
+Both `.bin` files are attached to the release **and** stay in `install/firmware/`: the page flashes
+from the repository, the release assets are what someone downloading a known-good image uses.
+Keep the release note's version, the tag and the two manifests' `"version"` in step — the browser
+installer offers an update by comparing its own version against the manifest.
 
 ---
 

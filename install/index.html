@@ -70,14 +70,16 @@
 
   <h1>ESP_RTK_ROVER — flash from your browser</h1>
   <p class="sub">
-    ComNav K803 + XIAO ESP32C6 → centimetre-accurate Bluetooth GNSS rover.
+    XIAO ESP32C6 + RTK GNSS receiver → centimetre-accurate Bluetooth rover.
+    Pick the image that matches <b>your receiver</b> — the two differ in how the
+    receiver is configured at boot, not in the bridge itself.
     <a href="https://github.com/AlksSAV/ESP_RTK_ROVER">Project on GitHub</a> ·
     <a href="../web/rtk-monitor.html">Live dashboard</a>
   </p>
 
   <div class="card primary">
-    <span class="tag">Recommended · 1-click</span>
-    <h2>Seeed Studio XIAO ESP32C6 — BLE</h2>
+    <span class="tag">1-click · ComNav K803</span>
+    <h2>Seeed Studio XIAO ESP32C6 — ComNav K803</h2>
     <p style="margin:0;color:var(--ink-dim)">
       Prebuilt firmware v1.0.0. Advertises as <code>ESP32-RTK-XXXX</code> over BLE (Nordic UART),
       configures the K803 as an RTK rover on every boot. Works with SW Maps, QField, Mergin Maps
@@ -107,6 +109,34 @@
   </div>
 
   <div class="card">
+    <span class="tag">1-click</span>
+    <h2>Seeed Studio XIAO ESP32C6 — u-blox ZED-F9P</h2>
+    <p style="margin:0;color:var(--ink-dim)">
+      Same board, same bridge — pick this one when the receiver is a
+      <b>u-blox ZED-F9P</b> instead of a ComNav K803. Prebuilt firmware v1.0.0.
+      Configures the F9P over UBX on every boot (HPG 1.51): UART1 at 115200,
+      UBX + RTCM3 in, NMEA out at 1&nbsp;Hz, rover mode, active antenna powered.
+      A factory-fresh 38400 unit is found and moved over without u-center.
+    </p>
+
+    <esp-web-install-button manifest="manifest-xiao-c6-f9p.json">
+      <span slot="unsupported">
+        ⚠️ Your browser cannot flash. Use <b>Chrome</b> or <b>Edge</b> on desktop —
+        Safari and Firefox have no Web Serial.
+      </span>
+      <span slot="not-allowed">
+        ⚠️ This page must be served over HTTPS to flash.
+      </span>
+    </esp-web-install-button>
+
+    <p class="btn-note" style="margin-top:10px">
+      Same wiring as the K803 build (GPIO17 / GPIO16, 115200). Flashing this image
+      onto a board wired for the other receiver leaves the console up but the
+      receiver unconfigured — the command sets do not overlap.
+    </p>
+  </div>
+
+  <div class="card">
     <span class="tag alt">Build from source</span>
     <h2>PlatformIO</h2>
     <p style="margin:0;color:var(--ink-dim)">
@@ -115,8 +145,9 @@
     </p>
 <pre>git clone https://github.com/AlksSAV/ESP_RTK_ROVER.git
 cd ESP_RTK_ROVER
-pio run -t upload    # XIAO ESP32C6, BLE (default env)
-pio device monitor   # console @ 115200</pre>
+pio run -e xiao_esp32c6_ble -t upload   # ComNav K803 (default env)
+pio run -e xiao_esp32c6_f9p -t upload   # u-blox ZED-F9P
+pio device monitor                      # console @ 115200</pre>
     <p style="margin:12px 0 0">
       Full instructions: <a href="https://github.com/AlksSAV/ESP_RTK_ROVER/blob/main/FLASHING.md">FLASHING.md</a>
     </p>

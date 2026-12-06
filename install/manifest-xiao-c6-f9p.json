@@ -1,0 +1,11 @@
+{
+  "name": "ESP_RTK_ROVER · Seeed Studio XIAO ESP32C6 (u-blox ZED-F9P)",
+  "version": "1.0.0",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-C6",
+      "parts": [{ "path": "firmware/xiao-c6-f9p.bin", "offset": 0 }]
+    }
+  ]
+}
