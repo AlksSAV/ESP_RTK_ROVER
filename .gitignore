@@ -9,3 +9,6 @@ __pycache__/
 # NTRIP caster credentials - never commit
 .ntrip
 *.ntrip
+
+# Local build logs
+build.log

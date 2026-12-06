@@ -1,6 +1,8 @@
 # tools
 
-Scripts for talking to the K803 directly from a PC, without the ESP32 in the way.
+Scripts for talking to the GNSS receiver from a PC, without a phone in the way. Three groups:
+the **K803 over USB-TTL**, the **u-blox F9P over USB-TTL** (UBX instead of ASCII), and scripts
+that go **through the rover's own WebSocket bridge** with the ESP32 in circuit.
 
 A receiver fault and a firmware fault look identical from the phone — no NMEA, no fix. A
 **3.3 V USB-TTL adapter** removes the firmware from the picture: the receiver speaks plain
@@ -25,6 +27,7 @@ power cycle always restores the previous state.
 |---|---|
 | `probe_k803.py` | Listens passively, then sends `LOG VERSION`. Extra arguments are sent as commands |
 | `replay_boot.py` | Sends exactly the firmware's `kCommands[]`, in order, and prints a per-command verdict |
+| `probe_interfacemode.py` | Applies a candidate `INTERFACEMODE` to a port and reads its `RxType`/`TxType` back through `LOG COMCONFIG` — this is how "which mode still emits NMEA" was settled |
 | `test_saveconfig.py` | Checks whether `SAVECONFIG` is heard after `INTERFACEMODE … AUTO AUTO ON` |
 | `test_autoparse.py` | Separates "the port stopped parsing ASCII" from "this command is unsupported" |
 | `test_ae.py` | Steps `SET AE` through `100M` / `OFF` / `25M` and counts satellites at each |
@@ -108,11 +111,57 @@ The decisive antenna test is a multimeter, not a script: measure DC on the centr
 antenna **disconnected** and then **connected**. A sag under load means the LNA is drawing
 current; an unchanged reading means it is not.
 
+## u-blox F9P (USB-TTL, UBX)
+
+Same idea, a different protocol: these speak UBX to a ZED-F9P on a PC port, so the receiver can
+be verified before it is wired to the ESP32. Target firmware HPG 1.51 (PROTVER 27.50).
+
+| Script | What it does |
+|---|---|
+| `ubx_probe.py` | finds the baud (115200 / 38400 / 9600), then reports identity, ports and satellites |
+| `ubx_diag.py` | antenna status through `MON-RF`, plus `NAV-SAT` |
+| `ubx_gnss.py` | enabled signal masks through `CFG-GNSS` — `CFG-VALGET` NAKs on HPG 1.51, so this is the only readable view |
+| `ubx_init_check.py` | replays the firmware's F9P boot sequence, message for message, and prints ACK / NAK / silence for each |
+| `ubx_nmea.py` | prints NMEA on the USB port; the firmware enables NMEA on UART1 only, so this turns it on in the RAM layer (lost on a power cycle, flash untouched) |
+
+```powershell
+python tools/ubx_probe.py COM25          # who is on this port, at what baud
+python tools/ubx_init_check.py COM25     # does the firmware's own sequence land?
+python tools/ubx_diag.py COM25           # is the antenna powered and heard?
+```
+
+`ubx_init_check.py` is what found the two faults a healthy receiver hides: RTCM3 is protocol bit
+`0x20`, not `0x0004` (that one is RTCM2), and a `CFG-PRT` was skipped whenever the baud already
+matched — so a chip sitting at 115200 kept whatever masks u-center had left in it and streamed
+nothing while answering every ping.
+
+## Through the rover's own bridge
+
+The bridge is byte-transparent, so a PC on the rover's Wi-Fi AP can push bytes straight to the
+GNSS UART — the same port the phone's corrections arrive on. This is the only bench setup where
+the correction path being tested is the one the phone uses.
+
+| Script | What it does |
+|---|---|
+| `ws_ubx.py` | sends UBX frames through the bridge (`monver`, `reset`) and prints what comes back |
+| `ws_rtcm_check.py` | switches on `UBX-RXM-RTCM` and tallies the receiver's verdict per correction — used by the engine, ignored, or CRC failure — grouped by RTCM message id |
+
+```powershell
+python tools/ws_rtcm_check.py 192.168.4.1 60
+```
+
+`ws_rtcm_check.py` separates three failures that look identical on the dashboard: no corrections
+arriving, corrections arriving but the engine ignoring them, and corrections understood — in
+which case the problem is geometry, not the link. It enables `UBX-RXM-RTCM` in the RAM layer only
+and switches it off again at the end. It has **not** been run end to end yet: it was written for
+a balcony test where the PC turned out to sit on a different network from the rover's AP, so the
+PC has to be joined to that AP first.
+
 ## Notes
 
 - **Port name versus port number.** The scripts take a Windows port (`COM13`).
-  `GNSS_CMD_PORT` in `src/config.h` is the receiver's own label (`COM1`) and has nothing to do
-  with it.
+  `GNSS_CMD_PORT` in `src/config.h` is the receiver's own label — `COM3` on this board, the port
+  the ESP32 is wired to — and has nothing to do with it.
 - **`OK!` is not proof.** `LOG TRACKSTATA` answers `OK! Command accepted!` and emits nothing.
   These scripts report what actually came back, not just the acknowledgement.
 - **Binary logs need the `B` suffix.** `LOG SPECTRUM` is accepted and silent; `SPECTRUMB`

@@ -97,7 +97,8 @@ Identify the pins on **your** board before powering anything:
 
 ## Wiring — XIAO ESP32-C6
 
-Build env `xiao_esp32c6_ble` (the only one). `UART1`, `PIN_GNSS_RX=17`, `PIN_GNSS_TX=16`.
+Build env `xiao_esp32c6_ble` (K803) and `xiao_esp32c6_f9p` (u-blox) use the same wiring:
+`UART1`, `PIN_GNSS_RX=17`, `PIN_GNSS_TX=16`.
 
 | K803 board | XIAO pad | GPIO | Note |
 |---|---|---|---|
@@ -109,7 +110,7 @@ Build env `xiao_esp32c6_ble` (the only one). `UART1`, `PIN_GNSS_RX=17`, `PIN_GNS
 ```
  K803 OEM board                              Seeed XIAO ESP32-C6
  ┌───────────────────────┐                   ┌───────────────────┐
- │  K803        COM1     │                   │                   │
+ │  K803        COM3     │                   │                   │
  │   TX  ●─────── blue ──┼───────────────────┤ D7 (GPIO17)  RX   │
  │   RX  ●─────── green ─┼───────────────────┤ D6 (GPIO16)  TX   │
  │  GND  ●─────── yellow ┼───────────────────┤ GND               │
@@ -411,11 +412,11 @@ is typically not asserted before then.
    replies from the K803 rather than `(no response)`:
 
    ```
-   [GNSS] K803 rover init on COM1
+   [GNSS] K803 rover init on COM3
    [>] INTERFACEMODE COMPASS COMPASS ON
    [<] $command,INTERFACEMODE COMPASS COMPASS ON,response: OK*…
    [>] LOG VERSION
-   [<] #VERSIONA,COM1,…
+   [<] #VERSIONA,…,"K803",…
    ```
 
 4. Add the **ESP TX → receiver RX** wire and reboot. Commands should now be accepted; watch
@@ -470,7 +471,8 @@ Every script leaves the receiver in `COMPASSNAV` and none of them calls `SAVECON
 says so, so a power cycle always restores the previous state.
 
 > **Port name, not port number.** `GNSS_CMD_PORT` in `src/config.h` is the receiver's own port
-> label (`COM1`) and is unrelated to the Windows `COM13` you pass to these scripts.
+> label — `COM3` on this board, the port the ESP32 is wired to — and has nothing to do with the
+> Windows `COM13` you pass to these scripts.
 
 ---
 

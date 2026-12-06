@@ -109,10 +109,15 @@ What the boot sequence does (target firmware HPG 1.51):
 
 - probes UART1 at 115200, 38400 and 9600, so a factory-fresh chip is found as well as one
   already configured by an earlier boot
-- moves UART1 to 115200: UBX + RTCM3 in, UBX + NMEA out
+- moves UART1 to 115200: UBX + RTCM3 in, UBX + NMEA out. The protocol masks are rewritten on
+  every boot even when the baud already matches — a chip left by u-center at 115200 with RTCM2
+  in and NMEA out otherwise looks perfectly alive and quietly produces nothing
 - 1 Hz navigation rate, dynamic model for a carried pole (`GNSS_UBX_DYNMODEL`, default 3)
 - NMEA GGA/GSA/GSV/GST/RMC/VTG/ZDA at 1 Hz; GLL off to save bandwidth
-- 1 PPS on TIMEPULSE when `USE_PPS` is on
+- powers the active antenna (`CFG-HW-ANT-CFG-VOLTCTRL`) — without it the LNA is dead and no
+  satellite is ever seen
+- 1 PPS on TIMEPULSE when `USE_PPS` is on (off by default: a floating PPS pin counts noise
+  and the stats line then reports a time reference the rover does not have)
 - clears a leftover base-station TMODE and saves the configuration to flash
 
 The chip streams NMEA up to the phone exactly like the K803 does, and RTCM3 corrections written by
@@ -175,7 +180,8 @@ Two ways to get data:
 
 One self-contained HTML file. Decodes the stream live: fix quality, position, σ values, DOPs,
 correction age, and a raw NMEA log with checksum errors highlighted. If the receiver is asked for
-`LOG COM1 BESTPOSA ONTIME 1`, the dashboard also shows the engine's own verdict — Pos type
+`LOG COM3 BESTPOSA ONTIME 1` (`COM3` being the port the ESP32 sits on, `GNSS_CMD_PORT`), the
+dashboard also shows the engine's own verdict — Pos type
 (`SINGLE` / `PSRDIFF` / `NARROW_FLOAT` / `NARROW_INT`) and σ straight from the RTK engine. Nothing
 is uploaded anywhere — your position stays in your browser.
 
@@ -190,25 +196,55 @@ is uploaded anywhere — your position stays in your browser.
 | **[FLASHING.md](FLASHING.md)** | Web flashing, PlatformIO, esptool, troubleshooting |
 
 Firmware layout: `src/main.cpp` moves bytes, `src/gnss_init.cpp` configures the K803,
-`src/link_ble.cpp` implements the BLE transport.
+`src/gnss_init_ubx.cpp` configures a u-blox ZED-F9P, `src/gnss_fix.cpp` parses GGA and
+drives the LED, `src/link_ble.cpp` implements the BLE transport and
+`src/link_wifi.cpp` the Wi-Fi AP / WebSocket.
 
 ---
 
 ## Bench tools
 
-`tools/` holds scripts that talk to the K803 directly from a PC over USB-TTL — no ESP32 and no
-phone needed.
+`tools/` holds scripts that interrogate the receiver from a PC — over USB-TTL with no ESP32 and
+no phone, or through the rover's own WebSocket bridge.
+
+### ComNav K803, over USB-TTL
 
 | Script | What it does |
 |---|---|
 | `probe_k803.py` | passive listening + `LOG VERSION`, or arbitrary commands |
 | `replay_boot.py` | replays `kCommands[]` exactly and prints an OK / WARN / NO REPLY verdict |
+| `probe_interfacemode.py` | reads a port's `RxType`/`TxType` back, to find which `INTERFACEMODE` keeps NMEA flowing out |
 | `test_saveconfig.py` | checks whether `SAVECONFIG` still lands after `INTERFACEMODE AUTO` |
 | `test_autoparse.py` | tells "port does not parse ASCII" apart from "command not supported" |
 | `test_ae.py` | walks `SET AE` and counts satellites |
 | `test_ecutoff.py` | clears the elevation mask and watches `GPGSV` |
 | `scan_spectrum.py` | L1/L5 spectrum scan through `SCANSPECTRUM` + `SPECTRUMB` |
 | `ntrip_to_receiver.py` | streams RTCM3 from an NTRIP caster straight into the UART and watches GGA/BESTPOSA |
+
+### u-blox ZED-F9P, over USB-TTL
+
+| Script | What it does |
+|---|---|
+| `ubx_probe.py` | identity, ports and satellites; finds the baud the same way the firmware does |
+| `ubx_diag.py` | antenna status through `MON-RF` plus `NAV-SAT` |
+| `ubx_gnss.py` | which signal masks are enabled, read through `CFG-GNSS` (`CFG-VALGET` NAKs on HPG 1.51) |
+| `ubx_init_check.py` | replays the firmware's F9P boot sequence and prints ACK / NAK per message |
+| `ubx_nmea.py` | NMEA on the USB port, enabled in the RAM layer only — flash untouched |
+
+### Through the rover itself
+
+The bridge is byte-transparent, so these talk to the receiver over the rover's Wi-Fi AP with the
+ESP32 in circuit — the one place the phone's correction path is real.
+
+| Script | What it does |
+|---|---|
+| `ws_ubx.py` | sends UBX frames to the receiver and prints its answers |
+| `ws_rtcm_check.py` | turns on `UBX-RXM-RTCM` and tallies the receiver's verdict per correction: used, ignored, or CRC failure |
+
+### Firmware and docs
+
+| Script | What it does |
+|---|---|
 | `check_links.py` | finds broken links and anchors between the markdown docs |
 | `embed_html.py` | embeds `web/rtk-monitor.html` into `src/web_dashboard.h` (runs automatically via PlatformIO) |
 | `inspect_firmware.py` | verifies the installer image before committing: magic byte, dashboard inside, matches the build |
@@ -216,8 +252,9 @@ phone needed.
 
 A receiver fault and a firmware fault look identical
 from the phone — no NMEA, no fix. A **3.3 V USB-TTL adapter** removes the firmware from the
-picture: the receiver speaks plain ASCII over UART, so a PC can configure, interrogate and
-measure it. See **[tools/README.md](tools/README.md)** for wiring and usage.
+picture: the K803 speaks plain ASCII over UART and the F9P speaks UBX, so a PC can configure,
+interrogate and measure either without the ESP32 in the way. See
+**[tools/README.md](tools/README.md)** for wiring and usage.
 
 ---
 

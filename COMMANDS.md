@@ -90,8 +90,8 @@ unit does not support is rejected, not silently ignored — check the reply.
 The firmware logs the whole exchange to the USB console:
 
 ```
-[>] LOG COM1 GPGGA ONTIME 1
-[<] OK! Command accepted! Port: COM1.
+[>] LOG COM3 GPGGA ONTIME 1
+[<] OK! Command accepted! Port: COM3.
 ```
 
 and flags failures:
@@ -154,16 +154,16 @@ previous session or a firmware experiment did to it.
 
 | # | Command | Why | |
 |---|---|---|---|
-| 1 | `INTERFACEMODE COMPASS COMPASS ON` | Escape hatch. A previous run left COM1 in RTCM auto-detect, where ASCII is ignored; this pulls it back to the ComNav ASCII/binary protocol. On a cold receiver it is a harmless no-op. **Must be first.** | ✅ |
-| 2 | `LOG VERSION` | Proves the link works and records model, firmware build and authorization in the boot log. **Gate for the rest of the sequence:** no reply here means the UART is dead and the remaining 19 commands cannot land either, so `gnssInit()` aborts instead of spending ten seconds on timeouts. | ✅ |
+| 1 | `INTERFACEMODE COMPASS COMPASS ON` | Escape hatch. A previous run left the port in RTCM auto-detect, where ASCII is ignored; this pulls it back to the ComNav ASCII/binary protocol. On a cold receiver it is a harmless no-op. **Must be first.** | ✅ |
+| 2 | `LOG VERSION` | Proves the link works and records model, firmware build and authorization in the boot log. **Gate for the rest of the sequence:** no reply here means the UART is dead and the remaining 18 commands cannot land either, so `gnssInit()` aborts instead of spending ten seconds on timeouts. | ✅ |
 
 ### Main sequence
 
 | # | Command | Why | |
 |---|---|---|---|
-| 3 | `UNLOGALL COM1` | Stop everything the factory base-station config was streaming on COM1. | ✅ |
+| 3 | `UNLOGALL COM3` | Stop everything the factory base-station config was streaming on the port the ESP32 is wired to. Written as `GNSS_CMD_PORT`, so it follows that define. | ✅ |
 | 4 | `UNLOGALL COM2` | Same for COM2 — a spare port on a bare OEM board, but a saved base config may still be streaming there. | ✅ |
-| 5 | `UNLOGALL COM3` | Same for COM3. | ✅ |
+| 5 | `UNLOGALL COM3` | Sent unconditionally as well, for a board whose saved config names COM3 while `GNSS_CMD_PORT` points elsewhere. Harmless when it duplicates line 3. | ✅ |
 | 6 | `FIX NONE` | **Critical.** Clears the stored base-station coordinate. A base is `FIX POSITION`-ed to a surveyed point and will not compute a rover solution while that is set. | ✅ |
 | 7 | `SET APPSCENE Survey` | Select **rover survey** application scenario. Replaces `RTKDYNAMICS FOOT` (not in V3.1). See V3.1 §2.2.24, Table 2-5. | ✅ |
 | 8 | `UNLOCKOUTALL` | Re-enable every satellite/constellation the base config may have locked out. | ✅ |
@@ -202,7 +202,7 @@ previous session or a firmware experiment did to it.
 After the sequence the firmware drains the echo tail so the first bytes a phone receives are
 live NMEA, not a command transcript.
 
-> `LOG COM1 …` targets are written with the literal port name from `GNSS_CMD_PORT`. If your
+> `LOG COM3 …` targets are written with the literal port name from `GNSS_CMD_PORT`. If your
 > ESP32 is wired to COM2, change that one define and the whole sequence follows.
 
 ---

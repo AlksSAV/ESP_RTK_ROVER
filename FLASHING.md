@@ -87,12 +87,30 @@ pio device monitor   # console @ 115200
 pio device monitor -p COM7   # ...on a specific port
 ```
 
+### Build environments
+
+| Environment | Receiver | What it does |
+|---|---|---|
+| `xiao_esp32c6_ble` | ComNav K803 | **Default.** BLE + Wi-Fi AP, K803 configured over ASCII at boot |
+| `xiao_esp32c6_f9p` | u-blox ZED-F9P | Same bridge, UBX receiver init instead of the ComNav command set |
+| `xiao_esp32c6_sim` | none | The firmware generates its own NMEA at 1 Hz. Bench-only |
+
 For a **u-blox ZED-F9P** receiver, build the F9P environment instead — same firmware, UBX
 receiver init instead of the ComNav ASCII sequence:
 
 ```powershell
 pio run -e xiao_esp32c6_f9p -t upload
 ```
+
+For a **link test with no receiver wired at all** (`nmea_sim.cpp` reports a fixed position with
+GGA quality 4, so BLE, the Wi-Fi AP, a GIS app and the status LED can all be verified on a desk):
+
+```powershell
+pio run -e xiao_esp32c6_sim -t upload
+```
+
+> ⚠️ **Never ship the sim image.** The position it reports was invented by the firmware, not
+> measured by a receiver.
 
 The monitor is configured with `esp32_exception_decoder` and timestamps, so a crash gives you
 a decoded backtrace rather than raw addresses.
@@ -101,11 +119,14 @@ a decoded backtrace rather than raw addresses.
 
 | Setting | Why you would touch it |
 |---|---|
-| `GNSS_BAUD` | Your receiver's COM1 is not at 115200 |
+| `GNSS_BAUD` | The receiver's UART is not at 115200 |
 | `LINK_DEVICE_NAME` | You run more than one rover |
+| `GNSS_CMD_PORT` | Which receiver port the ESP32 is wired to — `COM3` on this board. `LOG`/`INTERFACEMODE` name that port; getting it wrong means commands that are accepted but configure a port nothing listens to |
 | `GNSS_INIT_K803` | Set `0` for an already-configured or non-ComNav receiver |
 | `GNSS_INIT_UBX` | `1` for a u-blox F9P (set by the `xiao_esp32c6_f9p` env) |
 | `GNSS_UBX_DYNMODEL` | F9P dynamic model: 3 pedestrian (default), 0 portable, 2 stationary |
+| `USE_PPS` | `1` only together with a wire on `PIN_PPS`; a floating pin counts noise and the stats line then reports a fake pulse rate |
+| `USE_WIFI_AP` | `0` for BLE only |
 | `BLE_TX_POWER_DBM` | More BLE range, at the cost of current |
 | `DEBUG_USB` | Set `0` to silence the console |
 
@@ -161,13 +182,13 @@ USB re-enumerates.
 ### Normal boot (all commands accepted)
 
 ```
-[GNSS] K803 rover init on COM1
+[GNSS] K803 rover init on COM3
 [>] INTERFACEMODE COMPASS COMPASS ON
 [<] $command,INTERFACEMODE COMPASS COMPASS ON,response: OK*…
 [>] LOG VERSION
-[<] #VERSIONA,COM1,0,…;…,"K803",…
-[>] UNLOGALL COM1
-[<] $command,UNLOGALL COM1,response: OK*…
+[<] #VERSIONA,…,"K803",…
+[>] UNLOGALL COM3
+[<] $command,UNLOGALL COM3,response: OK*…
 …
 [>] INTERFACEMODE COM3 AUTO NMEA ON
 [<] $command,INTERFACEMODE COM3 AUTO NMEA ON,response: OK*…
@@ -181,7 +202,7 @@ USB re-enumerates.
 ### Warning (some commands rejected)
 
 ```
-[GNSS] K803 rover init on COM1
+[GNSS] K803 rover init on COM3
 …
 [>] SET APPSCENE Survey
 [<] Error! Invalid key word!
@@ -197,7 +218,7 @@ USB re-enumerates.
 ### No reply (receiver not answering)
 
 ```
-[GNSS] K803 rover init on COM1
+[GNSS] K803 rover init on COM3
 [>] INTERFACEMODE COMPASS COMPASS ON
 [<] (no response)
 [>] LOG VERSION
@@ -216,7 +237,7 @@ watchdog — a 5-second timer that forces a restart when `loop()` stops returnin
 
 ```
 [SYS] previous run ended by watchdog reset (loop() hung)
-[GNSS] K803 rover init on COM1
+[GNSS] K803 rover init on COM3
 …
 [GNSS] init done - COM3 is in RTCM auto-detect mode
 [BLE] advertising as "ESP32-RTK-4AAE" (xx:xx:xx:xx:4a:ae)
@@ -244,15 +265,41 @@ Check the boot log for `GNSS NO REPLY` or `WARN` if the receiver is still not re
 | `[STAT] … up 512 B/s` | Receiver is streaming **and** a phone is linked |
 | `[STAT] … down 240 B/s` | RTCM corrections are reaching the receiver |
 
-The whole init takes about **13 seconds** before Bluetooth comes up. That is expected — 19
-commands at 600 ms each, plus a 2 s preamble. Commands that get no answer are retried (up to
-three attempts for `UNLOGALL COM1` and `SET APPSCENE Survey`), so a receiver that answers
-slowly can push this higher. If the receiver does not answer `LOG VERSION`, the sequence
+The whole init takes about **13 seconds** before Bluetooth comes up. That is expected — 18
+commands at 600 ms each, plus a 2 s preamble (19 with `USE_PPS` on). Commands that get no answer
+are retried (up to two attempts for `UNLOGALL COM3` and `SET APPSCENE Survey`), so a receiver that
+answers slowly can push this higher. If the receiver does not answer `LOG VERSION`, the sequence
 aborts early and the bridge comes up after ~2 s instead.
 
 Three silenced commands are treated as a dead link, not as bad luck: the result is reported
 as `init NO REPLY` rather than `WARN`, because everything after the point where the receiver
 went quiet never got configured.
+
+### Same thing on a ZED-F9P
+
+UBX has no ASCII transcript, so the log is shorter — the interesting part is the per-message
+ACK line and the final verdict:
+
+```
+[GNSS] ZED-F9P rover init (UBX)
+[GNSS] receiver answered at 115200 baud
+[UBX] receiver firmware: …
+[GNSS] UART1 at 115200 baud: UBX+RTCM3 in, UBX+NMEA out
+[UBX] CFG-RATE                 ACK
+[UBX] CFG-NAV5                 ACK
+[UBX] CFG-TMODE3               NAK
+[UBX] VALSET TMODE=0           ACK
+[UBX] VALSET ANT-VOLTCTRL      ACK
+[UBX] VALSET save              ACK
+[GNSS] init done - F9P is a 1 Hz RTK rover at 115200 baud
+```
+
+`no answer` instead of `ACK` means the frame was never accepted; `NAK` means the receiver
+understood it and refused the content. The `CFG-TMODE3` NAK is expected on HPG 1.50+ and is not
+counted as a fault — the VALSET that follows is what clears base mode. `init done with N rejected
+message(s)` is the count that matters. A `CFG-PRT` that does not land shows up as `UART1 could not
+be configured, staying at …` — the port then keeps whatever masks were in it, which is how a
+receiver that answers every ping can still stream nothing.
 
 > The init sequence runs before the link starts on purpose: the receiver echoes its replies,
 > and a phone that connected early would otherwise be fed the entire command transcript as if
