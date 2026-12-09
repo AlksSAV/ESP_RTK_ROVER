@@ -95,17 +95,22 @@ TX and RX cross over. If you get no data, swap those two first.
 
 Pinout, power, antenna and housing: **[HARDWARE.md](HARDWARE.md)**
 
-### u-blox ZED-F9P instead of the K803
+### u-blox ZED-F9P or ZED-X20P instead of the K803
 
-The bridge is receiver-agnostic, so an F9P works with the same wiring and the same phone apps.
-Build the F9P environment and the ESP32 configures the chip itself over **UBX** at boot — no
-u-center, no laptop:
+The bridge is receiver-agnostic, so a u-blox unit works with the same wiring and the same phone
+apps. Build the u-blox environment and the ESP32 configures the chip itself over **UBX** at boot —
+no u-center, no laptop:
 
 ```powershell
 pio run -e xiao_esp32c6_f9p -t upload
 ```
 
-What the boot sequence does (target firmware HPG 1.51):
+The same image covers both generations, and the choice is made at boot by probing, not by a build
+flag. F9P (HPG 1.51) still accepts the classic `CFG-PRT/RATE/NAV5/MSG/TP5/TMODE3` messages; X20P
+(HPG 2.10) dropped them entirely, so every setting goes through the `CFG-VALSET` key database
+instead. The boot log prints which path was taken, along with the firmware and `PROTVER` strings.
+
+What the boot sequence does (target firmware HPG 1.51 / HPG 2.10):
 
 - probes UART1 at 115200, 38400 and 9600, so a factory-fresh chip is found as well as one
   already configured by an earlier boot
@@ -116,8 +121,9 @@ What the boot sequence does (target firmware HPG 1.51):
 - NMEA GGA/GSA/GSV/GST/RMC/VTG/ZDA at 1 Hz; GLL off to save bandwidth
 - powers the active antenna (`CFG-HW-ANT-CFG-VOLTCTRL`) — without it the LNA is dead and no
   satellite is ever seen
-- 1 PPS on TIMEPULSE when `USE_PPS` is on (off by default: a floating PPS pin counts noise
-  and the stats line then reports a time reference the rover does not have)
+- 1 PPS on the time pulse when `USE_PPS` is on (off by default: a floating PPS pin counts noise
+  and the stats line then reports a time reference the rover does not have). The X20P exposes
+  only TP2 keys, so that is the output used there
 - clears a leftover base-station TMODE and saves the configuration to flash
 
 The chip streams NMEA up to the phone exactly like the K803 does, and RTCM3 corrections written by
@@ -196,7 +202,7 @@ is uploaded anywhere — your position stays in your browser.
 | **[FLASHING.md](FLASHING.md)** | Web flashing, PlatformIO, esptool, troubleshooting |
 
 Firmware layout: `src/main.cpp` moves bytes, `src/gnss_init.cpp` configures the K803,
-`src/gnss_init_ubx.cpp` configures a u-blox ZED-F9P, `src/gnss_fix.cpp` parses GGA and
+`src/gnss_init_ubx.cpp` configures a u-blox F9P or X20P, `src/gnss_fix.cpp` parses GGA and
 drives the LED, `src/link_ble.cpp` implements the BLE transport and
 `src/link_wifi.cpp` the Wi-Fi AP / WebSocket.
 

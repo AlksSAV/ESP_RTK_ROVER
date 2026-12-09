@@ -40,7 +40,7 @@
 #endif
 
 // ---------------------------------------------------------------------------
-// Receiver init - u-blox ZED-F9P as an RTK rover (UBX)
+// Receiver init - u-blox ZED-F9P / ZED-X20P as an RTK rover (UBX)
 // ---------------------------------------------------------------------------
 // Alternative to GNSS_INIT_K803, selected per build environment (see
 // platformio.ini -> env:xiao_esp32c6_f9p). Speaks the UBX binary protocol
@@ -48,9 +48,13 @@
 // moves the receiver to GNSS_BAUD, then configures a 1 Hz rover that streams
 // NMEA and accepts RTCM3 corrections on the same UART the bridge uses.
 //
-// Target firmware: HPG 1.51 (PROTVER 27.50). Classic CFG-* messages are marked
-// deprecated there but still accepted, and unlike CFG-VALSET one unsupported
-// key cannot take a whole batch down.
+// One image drives both generations, chosen at run time by probing for
+// CFG-MSG rather than by a build flag:
+//   * HPG 1.51 (PROTVER 27.50, F9P) - classic CFG-PRT/RATE/NAV5/MSG/TP5/
+//     TMODE3. Marked deprecated but still accepted, and unlike CFG-VALSET one
+//     unsupported key cannot take a whole batch down.
+//   * HPG 2.10 (PROTVER 50.11, X20P) - the classic messages no longer exist,
+//     so every setting goes through the CFG-VALSET key database instead.
 #ifndef GNSS_INIT_UBX
 #define GNSS_INIT_UBX 0
 #endif

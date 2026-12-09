@@ -92,11 +92,12 @@ pio device monitor -p COM7   # ...on a specific port
 | Environment | Receiver | What it does |
 |---|---|---|
 | `xiao_esp32c6_ble` | ComNav K803 | **Default.** BLE + Wi-Fi AP, K803 configured over ASCII at boot |
-| `xiao_esp32c6_f9p` | u-blox ZED-F9P | Same bridge, UBX receiver init instead of the ComNav command set |
+| `xiao_esp32c6_f9p` | u-blox ZED-F9P / ZED-X20P | Same bridge, UBX receiver init instead of the ComNav command set. The configuration path (classic CFG-* vs CFG-VALSET) is picked at boot |
 | `xiao_esp32c6_sim` | none | The firmware generates its own NMEA at 1 Hz. Bench-only |
 
-For a **u-blox ZED-F9P** receiver, build the F9P environment instead — same firmware, UBX
-receiver init instead of the ComNav ASCII sequence:
+For a **u-blox ZED-F9P or ZED-X20P** receiver, build the F9P environment instead — same firmware,
+UBX receiver init instead of the ComNav ASCII sequence. One image drives both generations: F9P
+(HPG 1.51) through the classic `CFG-*` messages, X20P (HPG 2.10) through `CFG-VALSET` keys:
 
 ```powershell
 pio run -e xiao_esp32c6_f9p -t upload
@@ -123,7 +124,7 @@ a decoded backtrace rather than raw addresses.
 | `LINK_DEVICE_NAME` | You run more than one rover |
 | `GNSS_CMD_PORT` | Which receiver port the ESP32 is wired to — `COM3` on this board. `LOG`/`INTERFACEMODE` name that port; getting it wrong means commands that are accepted but configure a port nothing listens to |
 | `GNSS_INIT_K803` | Set `0` for an already-configured or non-ComNav receiver |
-| `GNSS_INIT_UBX` | `1` for a u-blox F9P (set by the `xiao_esp32c6_f9p` env) |
+| `GNSS_INIT_UBX` | `1` for a u-blox F9P or X20P (set by the `xiao_esp32c6_f9p` env) |
 | `GNSS_UBX_DYNMODEL` | F9P dynamic model: 3 pedestrian (default), 0 portable, 2 stationary |
 | `USE_PPS` | `1` only together with a wire on `PIN_PPS`; a floating pin counts noise and the stats line then reports a fake pulse rate |
 | `USE_WIFI_AP` | `0` for BLE only |
@@ -275,15 +276,16 @@ Three silenced commands are treated as a dead link, not as bad luck: the result 
 as `init NO REPLY` rather than `WARN`, because everything after the point where the receiver
 went quiet never got configured.
 
-### Same thing on a ZED-F9P
+### Same thing on a u-blox F9P / X20P
 
-UBX has no ASCII transcript, so the log is shorter — the interesting part is the per-message
-ACK line and the final verdict:
+UBX has no ASCII transcript, so the log is shorter — the interesting part is the config path, the
+per-message ACK line and the final verdict:
 
 ```
-[GNSS] ZED-F9P rover init (UBX)
+[GNSS] u-blox rover init (UBX)
 [GNSS] receiver answered at 115200 baud
 [UBX] receiver firmware: …
+[GNSS] config path: classic CFG-* (fw …, PROTVER 27.50)
 [GNSS] UART1 at 115200 baud: UBX+RTCM3 in, UBX+NMEA out
 [UBX] CFG-RATE                 ACK
 [UBX] CFG-NAV5                 ACK
@@ -291,15 +293,20 @@ ACK line and the final verdict:
 [UBX] VALSET TMODE=0           ACK
 [UBX] VALSET ANT-VOLTCTRL      ACK
 [UBX] VALSET save              ACK
-[GNSS] init done - F9P is a 1 Hz RTK rover at 115200 baud
+[GNSS] init done - u-blox is a 1 Hz RTK rover at 115200 baud
 ```
+
+On an X20P the same boot reports `config path: CFG-VALSET keys (fw …, PROTVER 50.11)` and the
+per-message lines become the key batches — `VALSET UART1`, `VALSET RATE/NAV`, `VALSET NMEA`,
+`VALSET TMODE/ANT`, `VALSET save`. A batch is one ACK for all its keys; when it is NAKed the
+firmware replays it key by key, so the log names the offending item (`VALSET NMEA[3] NAK`).
 
 `no answer` instead of `ACK` means the frame was never accepted; `NAK` means the receiver
 understood it and refused the content. The `CFG-TMODE3` NAK is expected on HPG 1.50+ and is not
 counted as a fault — the VALSET that follows is what clears base mode. `init done with N rejected
-message(s)` is the count that matters. A `CFG-PRT` that does not land shows up as `UART1 could not
-be configured, staying at …` — the port then keeps whatever masks were in it, which is how a
-receiver that answers every ping can still stream nothing.
+message(s)` is the count that matters. A `CFG-PRT` (or `VALSET UART1`) that does not land shows up
+as `UART1 could not be configured, staying at …` — the port then keeps whatever masks were in it,
+which is how a receiver that answers every ping can still stream nothing.
 
 > The init sequence runs before the link starts on purpose: the receiver echoes its replies,
 > and a phone that connected early would otherwise be fed the entire command transcript as if
