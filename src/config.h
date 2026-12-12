@@ -247,9 +247,51 @@
 //   single    → slow blink    (2 s period)
 //   no fix    → single short flash every 3 s, i.e. still alive
 //   init fault → double / triple flash, latched (see main.cpp)
+//
+// The same rhythm also drives the RGB LED below, which adds colour on top.
 #define USE_STATUS_LED 1
 #ifndef LED_ACTIVE_LOW
 #define LED_ACTIVE_LOW 1  // XIAO ESP32-C6 built-in LED is active-low
+#endif
+
+// ---------------------------------------------------------------------------
+// Status LED - RGB (optional)
+// ---------------------------------------------------------------------------
+// A three-colour LED with a common anode, the same part esp32-xbee drives:
+// the common pin goes to 3V3 and a channel lights up when its GPIO is pulled
+// low. Each channel is PWM (LEDC, 8-bit), so the pattern carries colour as well
+// as rhythm - on a pole that is readable from further away than the single
+// on-board LED, and "green steady" needs no counting of flashes.
+//
+// The default pins are the ones esp32-xbee uses and all three are free on the
+// XIAO ESP32-C6: D3/D4/D5 = GPIO21/22/23. Move them here if your board is wired
+// differently - the build flags in platformio.ini do not repeat them.
+//
+// With the receiver init and the GNSS UART on GPIO16/17 and PPS on GPIO2, these
+// are the only three adjacent free pins. D4/D5 double as I2C SDA/SCL, which this
+// firmware does not use.
+#ifndef USE_RGB_STATUS_LED
+#define USE_RGB_STATUS_LED 1
+#endif
+#ifndef PIN_LED_R
+#define PIN_LED_R 21  // XIAO D3
+#endif
+#ifndef PIN_LED_G
+#define PIN_LED_G 22  // XIAO D4
+#endif
+#ifndef PIN_LED_B
+#define PIN_LED_B 23  // XIAO D5
+#endif
+#ifndef LED_RGB_ACTIVE_LOW
+#define LED_RGB_ACTIVE_LOW 1  // common anode: low = lit
+#endif
+#ifndef LED_RGB_PWM_HZ
+#define LED_RGB_PWM_HZ 1000
+#endif
+// 0..255. Full duty on all three channels is uncomfortably bright on a dark
+// pole, so the default runs at roughly a third.
+#ifndef LED_RGB_BRIGHTNESS
+#define LED_RGB_BRIGHTNESS 96
 #endif
 
 // How long a GGA stays believable. The receiver is configured for 1 Hz, so

@@ -128,7 +128,8 @@ Notes specific to the C6:
   iOS requires.
 - `ARDUINO_USB_CDC_ON_BOOT=1`: the console is the native USB port. It only enumerates once
   the host is attached, so the firmware waits up to 1.5 s at boot before logging.
-- The onboard user LED is **active-low**; the build sets `LED_ACTIVE_LOW=1`.
+- The onboard user LED is **active-low**; the build sets `LED_ACTIVE_LOW=1`. The optional RGB
+  status LED (see [Status LED](#status-led)) is wired to D3/D4/D5.
 - **BLE and the GNSS antenna are two different radios.** The XIAO has an RF switch for its
   own antenna, which the firmware does not touch, so the board default applies. If BLE range
   disappoints inside a printed box, that switch and the box's position relative to the GNSS
@@ -143,12 +144,12 @@ counts as no fix at all.
 
 | Pattern | Meaning |
 |---|---|
-| **Steady on** | RTK FIXED — `GGA` quality 4, the solution you can stake out with |
-| **Fast blink**, 200 ms period | RTK FLOAT — quality 5, corrections are arriving but not resolved |
-| **Slow blink**, 2 s period | A position, but not an RTK one — quality 1/2/3 (SINGLE, DGPS, PPS) |
-| **One short flash** every 3 s | No position — quality 0, or no `GGA` for 4 s |
-| **Double flash**, 1 s period | Boot init: the receiver answered, but rejected some commands |
-| **Triple flash**, 1 s period | Boot init: nothing came back on the UART — wiring, power, or a dead unit |
+| **Steady on** (RGB green) | RTK FIXED — `GGA` quality 4, the solution you can stake out with |
+| **Fast blink**, 200 ms period (RGB yellow) | RTK FLOAT — quality 5, corrections are arriving but not resolved |
+| **Slow blink**, 2 s period (RGB blue) | A position, but not an RTK one — quality 1/2/3 (SINGLE, DGPS, PPS) |
+| **One short flash** every 3 s (RGB red) | No position — quality 0, or no `GGA` for 4 s |
+| **Double flash**, 1 s period (RGB yellow) | Boot init: the receiver answered, but rejected some commands |
+| **Triple flash**, 1 s period (RGB red) | Boot init: nothing came back on the UART — wiring, power, or a dead unit |
 
 The two fault patterns are **latched**: they survive a later fix and a phone connecting,
 because a receiver that did not answer at boot is not repaired by a client showing up.
@@ -157,6 +158,24 @@ the USB console as `fix no fix` / `single` / `float` / `rtk fixed`.
 
 > The LED says nothing about whether a phone is connected. With the fix now on the LED, use
 > the `[STAT]` line or the dashboard for that.
+
+### RGB status LED
+
+The same rhythm runs on a three-colour LED with a **common anode**, so the pattern also
+carries colour — readable from further away than the single on-board LED, and "green steady"
+needs no counting of flashes. `src/status_led.cpp` drives it with PWM (`LEDC`, 8-bit, 1 kHz);
+each channel is inverted, because a common-anode LED lights when its pin is pulled low.
+
+| Colour | GPIO | XIAO pad |
+|---|---|---|
+| Red | 21 | D3 |
+| Green | 22 | D4 |
+| Blue | 23 | D5 |
+| Common (anode) | — | **3V3** |
+
+Brightness is `LED_RGB_BRIGHTNESS` (0–255, default 96 ≈ one third) and the whole feature
+switches off with `USE_RGB_STATUS_LED 0` in `src/config.h`, in which case only the on-board
+LED blinks. D4/D5 double as I2C SDA/SCL, which this firmware does not use.
 
 ---
 

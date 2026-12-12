@@ -15,6 +15,7 @@
 #include "config.h"
 #include "gnss_fix.h"
 #include "gnss_init.h"
+#include "status_led.h"
 #if USE_NMEA_SIM
 #include "nmea_sim.h"
 #endif
@@ -39,13 +40,14 @@ static GnssInitStatus gnssStatus = {GNSS_INIT_SKIPPED, 0, 0};
 // ---------------------------------------------------------------------------
 // Blink pattern reports the receiver's own solution, read passively from GGA
 // (see gnss_fix.cpp) - the LED sits on the pole, so "how good is the fix" is
-// the only question worth answering there:
-//   rtk fixed → steady on    (nothing else is steady, so it reads at a glance)
-//   float     → fast blink   (200 ms period, 100 ms on)
-//   single    → slow blink   (2 s period, 100 ms on)
-//   no fix    → one short flash every 3 s - alive, but no position
-//   warn      → double flash (1 s period, 2×60 ms on, short pause)
-//   no reply  → triple flash (1 s period, 3×60 ms on, short pauses)
+// the only question worth answering there. The rhythm runs on both the on-board
+// LED and the RGB LED; the RGB one also carries the colour:
+//   rtk fixed → steady green      (nothing else is steady, so it reads at a glance)
+//   float     → yellow fast blink (200 ms period, 100 ms on)
+//   single    → blue slow blink   (2 s period, 100 ms on)
+//   no fix    → red short flash every 3 s - alive, but no position
+//   warn      → yellow double flash (1 s period, 2×60 ms on, short pause)
+//   no reply  → red triple flash (1 s period, 3×60 ms on, short pauses)
 enum LedPattern : uint8_t {
   LED_PATTERN_FIXED,
   LED_PATTERN_FLOAT,
@@ -55,17 +57,41 @@ enum LedPattern : uint8_t {
   LED_PATTERN_NO_REPLY,
 };
 
-#if USE_STATUS_LED && defined(LED_BUILTIN)
+#if USE_STATUS_LED
 static inline void ledSet(bool on) {
+#if defined(LED_BUILTIN)
 #if LED_ACTIVE_LOW
   digitalWrite(LED_BUILTIN, on ? LOW : HIGH);
 #else
   digitalWrite(LED_BUILTIN, on ? HIGH : LOW);
 #endif
+#else
+  (void)on;
+#endif
 }
 static void ledInit() {
+#if defined(LED_BUILTIN)
   pinMode(LED_BUILTIN, OUTPUT);
+#endif
+  rgbLedInit();
   ledSet(false);
+}
+
+// Colour for the same pattern. FLOAT and WARN share yellow, NO_FIX and
+// NO_REPLY share red: the two are told apart by the flash count, as before.
+static RgbColor colorForPattern(LedPattern p) {
+  switch (p) {
+    case LED_PATTERN_FIXED:
+      return RGB_GREEN;
+    case LED_PATTERN_FLOAT:
+      return RGB_YELLOW;
+    case LED_PATTERN_SINGLE:
+      return RGB_BLUE;
+    case LED_PATTERN_WARN:
+      return RGB_YELLOW;
+    default:  // NO_FIX, NO_REPLY
+      return RGB_RED;
+  }
 }
 
 // An init fault is latched and survives both a later fix and a client
@@ -119,7 +145,19 @@ static void ledTask() {
            (t % 1000 > 300 && (t % 1000) < 360);
       break;
   }
+
+  // loop() calls this on every pass, so write only when the output changes.
+  // Unconditional PWM writes would cost three LEDC calls tens of thousands of
+  // times a second, in the same loop that pumps the UART.
+  const RgbColor color = on ? colorForPattern(p) : RGB_OFF;
+  static bool lastOn = false;
+  static RgbColor lastColor = RGB_OFF;
+  if (on == lastOn && color == lastColor) return;
+  lastOn = on;
+  lastColor = color;
+
   ledSet(on);
+  rgbLedShow(color);
 }
 #else
 static void ledInit() {}
