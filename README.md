@@ -159,6 +159,12 @@ In **SW Maps** (Android / iOS):
 6. **☰ → NTRIP Client** → your caster details → **Connect**
 7. Wait for `SINGLE` → `FLOAT` → **`RTK FIX`**
 
+<p align="center">
+  <img src="media/swmaps-rtk-float.png" width="270" alt="SW Maps on iPhone showing RTK FLOAT 31(23), correction age 1.0 s and the rover position on the map">
+</p>
+
+*SW Maps on iPhone: `RTK FLOAT 31(23)`, correction age 1.0 s, ΔH 1.10 m / ΔV 1.90 m.*
+
 Also works with **QField**, **Mergin Maps**, **Mapit GIS**.
 
 Corrections come from your phone, not the ESP32 — the phone already has the internet connection.
@@ -183,6 +189,13 @@ Two ways to get data:
 
 > **iOS Safari limitation:** Web Bluetooth is not implemented in Safari (or any iOS browser,
 > because Apple requires all browsers to use WebKit). The Wi-Fi AP method works on iPhone.
+
+<p align="center">
+  <img src="media/dashboard-ios-safari.png" width="270" alt="The rover dashboard in Safari on iPhone over the Wi-Fi AP at 192.168.4.1, showing RTK FLOAT, 12 satellites, HDOP 1.04 and the decoded position">
+</p>
+
+*The same dashboard in Safari on iPhone over the Wi-Fi AP (`http://192.168.4.1/`): `RTK FLOAT`,
+12 sats, HDOP 1.04, correction age 1.0 s, base 0004, position decoded live.*
 
 One self-contained HTML file. Decodes the stream live: fix quality, position, σ values, DOPs,
 correction age, and a raw NMEA log with checksum errors highlighted. If the receiver is asked for
