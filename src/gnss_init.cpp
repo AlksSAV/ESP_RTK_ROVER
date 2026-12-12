@@ -220,7 +220,7 @@ GnssInitStatus gnssInit(HardwareSerial &ser) {
   return st;
 }
 
-#elif !GNSS_INIT_UBX  // neither receiver init is compiled in
+#elif !GNSS_INIT_UBX && !GNSS_INIT_UM980  // no receiver init is compiled in
 
 GnssInitStatus gnssInit(HardwareSerial &) {
   return {GNSS_INIT_SKIPPED, 0, 0};

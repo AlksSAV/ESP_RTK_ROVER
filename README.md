@@ -130,6 +130,28 @@ The chip streams NMEA up to the phone exactly like the K803 does, and RTCM3 corr
 the phone reach the RTK engine over the same UART. A message the receiver rejects is counted and
 reported as `GNSS WARN` in the boot log and the periodic stats line.
 
+### Unicore UM980 instead of the K803
+
+Same wiring, same phone apps, its own environment:
+
+```powershell
+pio run -e xiao_esp32c6_um980 -t upload
+```
+
+The ESP32 configures the chip over the **Unicore ASCII command set** at boot: `VERSION` finds the
+baud rate the unit is on, the port is moved to 115200 when it differs, `UNLOG` drops whatever was
+streaming, `MODE ROVER` clears a leftover base setting, and GGA/RMC/GSV/GST/GSA/VTG/ZDA start at
+1 Hz. RTCM3 corrections need no setup at all — the receiver identifies the RTCM format on its own,
+so the bytes a phone writes reach the RTK engine as they are.
+
+> ⚠️ **Check `GNSS_UM980_PORT` in `src/config.h` before flashing.** A UM980 has COM1, COM2 and
+> COM3, where COM3 is the module's own USB connector; every log command names the port, so a wrong
+> value means commands that are accepted but configure a port nothing listens to.
+
+The sequence has not been run against a UM980 yet — the command syntax is taken from the Unicore
+N4 Reference Commands Manual (V2 EN R1.13) and from what a shipped UM980 was measured to answer,
+but the boot log is the place to confirm it on real hardware.
+
 ---
 
 ## Flash it
@@ -215,7 +237,8 @@ is uploaded anywhere — your position stays in your browser.
 | **[FLASHING.md](FLASHING.md)** | Web flashing, PlatformIO, esptool, troubleshooting |
 
 Firmware layout: `src/main.cpp` moves bytes, `src/gnss_init.cpp` configures the K803,
-`src/gnss_init_ubx.cpp` configures a u-blox F9P or X20P, `src/gnss_fix.cpp` parses GGA and
+`src/gnss_init_ubx.cpp` configures a u-blox F9P or X20P, `src/gnss_init_um980.cpp` a Unicore
+UM980, `src/gnss_fix.cpp` parses GGA and
 drives the LED, `src/link_ble.cpp` implements the BLE transport and
 `src/link_wifi.cpp` the Wi-Fi AP / WebSocket.
 

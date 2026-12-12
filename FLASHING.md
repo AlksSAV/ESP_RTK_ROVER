@@ -93,6 +93,7 @@ pio device monitor -p COM7   # ...on a specific port
 |---|---|---|
 | `xiao_esp32c6_ble` | ComNav K803 | **Default.** BLE + Wi-Fi AP, K803 configured over ASCII at boot |
 | `xiao_esp32c6_f9p` | u-blox ZED-F9P / ZED-X20P | Same bridge, UBX receiver init instead of the ComNav command set. The configuration path (classic CFG-* vs CFG-VALSET) is picked at boot |
+| `xiao_esp32c6_um980` | Unicore UM980 | Same bridge, Unicore ASCII receiver init: baud probed with `VERSION`, port moved to `GNSS_BAUD`, logs cleared, rover mode re-asserted, NMEA at 1 Hz |
 | `xiao_esp32c6_sim` | none | The firmware generates its own NMEA at 1 Hz. Bench-only |
 
 For a **u-blox ZED-F9P or ZED-X20P** receiver, build the F9P environment instead — same firmware,
@@ -101,6 +102,14 @@ UBX receiver init instead of the ComNav ASCII sequence. One image drives both ge
 
 ```powershell
 pio run -e xiao_esp32c6_f9p -t upload
+```
+
+For a **Unicore UM980** receiver, build the UM980 environment — the ESP32 configures the chip over
+its own ASCII command set. Check `GNSS_UM980_PORT` in `src/config.h` first: a UM980 has COM1, COM2
+and COM3, and COM3 is the module's own USB connector:
+
+```powershell
+pio run -e xiao_esp32c6_um980 -t upload
 ```
 
 For a **link test with no receiver wired at all** (`nmea_sim.cpp` reports a fixed position with
@@ -125,6 +134,8 @@ a decoded backtrace rather than raw addresses.
 | `GNSS_CMD_PORT` | Which receiver port the ESP32 is wired to — `COM3` on this board. `LOG`/`INTERFACEMODE` name that port; getting it wrong means commands that are accepted but configure a port nothing listens to |
 | `GNSS_INIT_K803` | Set `0` for an already-configured or non-ComNav receiver |
 | `GNSS_INIT_UBX` | `1` for a u-blox F9P or X20P (set by the `xiao_esp32c6_f9p` env) |
+| `GNSS_INIT_UM980` | `1` for a Unicore UM980 (set by the `xiao_esp32c6_um980` env) |
+| `GNSS_UM980_PORT` | Which UM980 port the ESP32 is wired to — `COM1` by default, `COM3` is the module's own USB connector. Every log command names it |
 | `GNSS_UBX_DYNMODEL` | F9P dynamic model: 3 pedestrian (default), 0 portable, 2 stationary |
 | `USE_PPS` | `1` only together with a wire on `PIN_PPS`; a floating pin counts noise and the stats line then reports a fake pulse rate |
 | `USE_WIFI_AP` | `0` for BLE only |

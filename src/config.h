@@ -59,6 +59,28 @@
 #define GNSS_INIT_UBX 0
 #endif
 
+// ---------------------------------------------------------------------------
+// Receiver init - Unicore UM980 as an RTK rover (ASCII)
+// ---------------------------------------------------------------------------
+// Alternative to both of the above, selected per build environment (see
+// platformio.ini -> env:xiao_esp32c6_um980). Speaks the Unicore ASCII command
+// set: finds the receiver's baud by asking for VERSION, moves the port to
+// GNSS_BAUD, clears its logs, puts it back into rover mode, then streams NMEA
+// at 1 Hz. RTCM3 corrections need no setup - the receiver identifies the RTCM
+// format on its own.
+#ifndef GNSS_INIT_UM980
+#define GNSS_INIT_UM980 0
+#endif
+
+// The receiver port the ESP32 UART is wired to. A UM980 has COM1, COM2 and
+// COM3, where COM3 is the module's own USB connector; every log command names
+// the port, so a wrong value here means commands that are accepted but
+// configure a port nothing listens to. Check it against the board you have and
+// in the boot log.
+#ifndef GNSS_UM980_PORT
+#define GNSS_UM980_PORT "COM1"
+#endif
+
 // UBX-CFG-NAV5 dynamic model: 0 portable, 2 stationary, 3 pedestrian,
 // 4 automotive, 5 sea, 6 airborne <1g. Pedestrian is the honest default for a
 // pole that is carried between points; stationary filters harder but lets the
