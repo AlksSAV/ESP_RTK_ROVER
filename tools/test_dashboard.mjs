@@ -4,7 +4,7 @@
  *
  * The dashboard is one HTML file with no build step and no tests, so every
  * regression in it - a field parsed from the wrong column, a card filled only on
- * one code path, markup left visible - ships silently to the installer image.
+ * one code path, markup left visible - ships silently to the firmware image.
  * This harness feeds real sentences through the same line splitter the transport
  * uses and asserts on the resulting DOM text.
  *

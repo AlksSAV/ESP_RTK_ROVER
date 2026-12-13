@@ -1,9 +1,8 @@
 # ESP_RTK_ROVER
 
-**A DIY centimetre-accurate GNSS rover.**
+**A DIY centimetre-accurate GNSS rover — one firmware, several multi-band receivers.**
 
 <p align="center">
-  <b><a href="install/">⚡ Flash in your browser</a></b> ·
   <b><a href="web/rtk-monitor.html">🛰️ Live Dashboard</a></b> ·
   <a href="HARDWARE.md">🔧 Hardware</a> ·
   <a href="COMMANDS.md">📡 K803 Commands</a> ·
@@ -14,12 +13,12 @@
 
 ## What it is
 
-A **ComNav SinoGNSS K803** OEM board: a multi-frequency GNSS receiver with a real RTK engine,
-the size of a stamp, sold as a component for survey equipment.
+A **Seeed Studio XIAO ESP32C6** paired with a multi-band GNSS/RTK receiver board and an external
+antenna, turned into a BLE RTK rover that any mobile GIS app can talk to.
 
-This project wires it to a **Seeed Studio XIAO ESP32C6** and an external
-**Beitian BT-800D** antenna, and turns the combination into a BLE RTK rover that any mobile GIS
-app can talk to.
+The bridge is **receiver-agnostic**: the firmware configures whichever receiver is attached over
+its own protocol at boot, then passes bytes both ways. The same board, wiring and phone apps work
+with a **ComNav K803**, a **u-blox ZED-F9P / X20P** or a **Unicore UM980**.
 
 ```
   phone  (NTRIP client + GIS app)
@@ -27,12 +26,12 @@ app can talk to.
     │   Bluetooth LE
   XIAO ESP32C6
     │   UART 115200
-  ComNav K803  ──  external antenna on the pole
+  GNSS receiver  ──  external antenna on the pole
 ```
 
 The firmware:
 
-- **puts the K803 into a known rover configuration on every boot** — no laptop before a survey
+- **puts the receiver into a known rover configuration on every boot** — no laptop before a survey
 - **passes bytes both ways, transparently** — NMEA up, RTCM3 corrections down
 - **speaks BLE** (Nordic UART Service, works on iOS and Android)
 - **can also broadcast a Wi-Fi AP** with a WebSocket that serves the same dashboard in any
@@ -68,14 +67,14 @@ Use at your own risk.
 
 | Item |
 |---|
-| ComNav SinoGNSS **K803** OEM board |
+| A multi-band GNSS/RTK receiver board — **ComNav K803**, **u-blox ZED-F9P / X20P** or **Unicore UM980** |
 | [Seeed Studio XIAO ESP32C6](https://www.seeedstudio.com/Seeed-Studio-XIAO-ESP32C6-p-5884.html) |
 | **Beitian BT-800D** antenna, on the pole above the electronics |
 | USB power bank, wire, heat-shrink |
 
 Four wires between the receiver and the ESP32:
 
-| K803 board | XIAO ESP32C6 | Note |
+| Receiver board | XIAO ESP32C6 | Note |
 |---|---|---|
 | **GNSS TX** | `D7` / GPIO17 | ESP32 RX ← receiver TX |
 | **GNSS RX** | `D6` / GPIO16 | ESP32 TX → receiver RX |
@@ -95,77 +94,60 @@ TX and RX cross over. If you get no data, swap those two first.
 
 Pinout, power, antenna and housing: **[HARDWARE.md](HARDWARE.md)**
 
-### u-blox ZED-F9P or ZED-X20P instead of the K803
+### Supported receivers
 
-The bridge is receiver-agnostic, so a u-blox unit works with the same wiring and the same phone
-apps. Build the u-blox environment and the ESP32 configures the chip itself over **UBX** at boot —
-no u-center, no laptop:
+The firmware configures the attached receiver over its own protocol at boot, then bridges bytes.
+Pick the matching build environment:
+
+| Receiver | Boot protocol | Build env |
+|---|---|---|
+| **ComNav K803** | ComNav ASCII (`INTERFACEMODE`, `LOG`) | `xiao_esp32c6_ble` (default) |
+| **u-blox ZED-F9P / ZED-X20P** | UBX (`CFG-*` / `CFG-VALSET`) | `xiao_esp32c6_f9p` |
+| **Unicore UM980** | Unicore ASCII | `xiao_esp32c6_um980` |
+
+**ComNav K803** — the default. The ESP32 drives it over ComNav ASCII: `INTERFACEMODE` puts the
+port into RTCM auto-detect, `LOG`/`UNLOG` set the NMEA output, `SAVECONFIG` persists it. Full
+command reference in [COMMANDS.md](COMMANDS.md).
+
+**u-blox ZED-F9P / ZED-X20P** — configured over UBX, no u-center, no laptop. One image covers both
+generations and the path is chosen at boot by probing: F9P (HPG 1.51) uses the classic
+`CFG-PRT/RATE/NAV5/MSG/TP5/TMODE3` messages; X20P (HPG 2.10) dropped them, so every setting goes
+through `CFG-VALSET` keys. The boot log prints which path was taken. It probes UART1 at
+115200/38400/9600, sets a 1 Hz rover with a carried-pole dynamic model, powers the active
+antenna, and clears any leftover base-station TMODE.
 
 ```powershell
 pio run -e xiao_esp32c6_f9p -t upload
 ```
 
-The same image covers both generations, and the choice is made at boot by probing, not by a build
-flag. F9P (HPG 1.51) still accepts the classic `CFG-PRT/RATE/NAV5/MSG/TP5/TMODE3` messages; X20P
-(HPG 2.10) dropped them entirely, so every setting goes through the `CFG-VALSET` key database
-instead. The boot log prints which path was taken, along with the firmware and `PROTVER` strings.
-
-What the boot sequence does (target firmware HPG 1.51 / HPG 2.10):
-
-- probes UART1 at 115200, 38400 and 9600, so a factory-fresh chip is found as well as one
-  already configured by an earlier boot
-- moves UART1 to 115200: UBX + RTCM3 in, UBX + NMEA out. The protocol masks are rewritten on
-  every boot even when the baud already matches — a chip left by u-center at 115200 with RTCM2
-  in and NMEA out otherwise looks perfectly alive and quietly produces nothing
-- 1 Hz navigation rate, dynamic model for a carried pole (`GNSS_UBX_DYNMODEL`, default 3)
-- NMEA GGA/GSA/GSV/GST/RMC/VTG/ZDA at 1 Hz; GLL off to save bandwidth
-- powers the active antenna (`CFG-HW-ANT-CFG-VOLTCTRL`) — without it the LNA is dead and no
-  satellite is ever seen
-- 1 PPS on the time pulse when `USE_PPS` is on (off by default: a floating PPS pin counts noise
-  and the stats line then reports a time reference the rover does not have). The X20P exposes
-  only TP2 keys, so that is the output used there
-- clears a leftover base-station TMODE and saves the configuration to flash
-
-The chip streams NMEA up to the phone exactly like the K803 does, and RTCM3 corrections written by
-the phone reach the RTK engine over the same UART. A message the receiver rejects is counted and
-reported as `GNSS WARN` in the boot log and the periodic stats line.
-
-### Unicore UM980 instead of the K803
-
-Same wiring, same phone apps, its own environment:
+**Unicore UM980** — configured over the Unicore ASCII command set: `VERSION` finds the baud, the
+port moves to 115200, `UNLOG` clears the stream, `MODE ROVER` clears a base setting, and NMEA
+starts at 1 Hz. RTCM3 corrections need no setup — the receiver identifies the format on its own.
 
 ```powershell
 pio run -e xiao_esp32c6_um980 -t upload
 ```
 
-The ESP32 configures the chip over the **Unicore ASCII command set** at boot: `VERSION` finds the
-baud rate the unit is on, the port is moved to 115200 when it differs, `UNLOG` drops whatever was
-streaming, `MODE ROVER` clears a leftover base setting, and GGA/RMC/GSV/GST/GSA/VTG/ZDA start at
-1 Hz. RTCM3 corrections need no setup at all — the receiver identifies the RTCM format on its own,
-so the bytes a phone writes reach the RTK engine as they are.
-
 > ⚠️ **Check `GNSS_UM980_PORT` in `src/config.h` before flashing.** A UM980 has COM1, COM2 and
 > COM3, where COM3 is the module's own USB connector; every log command names the port, so a wrong
 > value means commands that are accepted but configure a port nothing listens to.
 
-The sequence has not been run against a UM980 yet — the command syntax is taken from the Unicore
-N4 Reference Commands Manual (V2 EN R1.13) and from what a shipped UM980 was measured to answer,
-but the boot log is the place to confirm it on real hardware.
+> ⚠️ **The UM980 sequence has not been run against a real unit yet.** The syntax is taken from the
+> Unicore N4 Reference Commands Manual (V2 EN R1.13) and from what a shipped UM980 was measured to
+> answer — the boot log is where to confirm it on hardware.
 
 ---
 
 ## Flash it
 
-**XIAO ESP32C6 — one click, no toolchain:**
-**[alkssav.github.io/ESP_RTK_ROVER/install](https://alkssav.github.io/ESP_RTK_ROVER/install/)**
-— Chrome or Edge on desktop.
-
 ```powershell
-pio run -t upload    # XIAO ESP32C6, BLE (default env)
+pio run -t upload    # default env = XIAO ESP32C6 + ComNav K803
 pio device monitor   # console @ 115200
 ```
 
-Details: **[FLASHING.md](FLASHING.md)**
+For a u-blox or UM980 receiver, build the matching environment (`-e xiao_esp32c6_f9p` /
+`-e xiao_esp32c6_um980`) — see [Supported receivers](#supported-receivers). Details:
+**[FLASHING.md](FLASHING.md)**
 
 ---
 
@@ -234,7 +216,7 @@ is uploaded anywhere — your position stays in your browser.
 |---|---|
 | **[HARDWARE.md](HARDWARE.md)** | The board, pinout, wiring, power, external antenna, housing |
 | **[COMMANDS.md](COMMANDS.md)** | The ComNav K803 command set — base → rover, NMEA rates, recovery |
-| **[FLASHING.md](FLASHING.md)** | Web flashing, PlatformIO, esptool, troubleshooting |
+| **[FLASHING.md](FLASHING.md)** | PlatformIO, esptool, first boot log, troubleshooting |
 
 Firmware layout: `src/main.cpp` moves bytes, `src/gnss_init.cpp` configures the K803,
 `src/gnss_init_ubx.cpp` configures a u-blox F9P or X20P, `src/gnss_init_um980.cpp` a Unicore
@@ -289,7 +271,6 @@ ESP32 in circuit — the one place the phone's correction path is real.
 |---|---|
 | `check_links.py` | finds broken links and anchors between the markdown docs |
 | `embed_html.py` | embeds `web/rtk-monitor.html` into `src/web_dashboard.h` (runs automatically via PlatformIO) |
-| `inspect_firmware.py` | verifies the installer image before committing: magic byte, dashboard inside, matches the build |
 | `test_dashboard.mjs` | runs the dashboard's script in node and asserts what it renders, no browser needed |
 
 A receiver fault and a firmware fault look identical
@@ -301,6 +282,8 @@ interrogate and measure either without the ESP32 in the way. See
 ---
 
 ## Field test results
+
+Measured on the **ComNav K803** build with the BT-800D antenna — the reference chain.
 
 | | |
 |---|---|

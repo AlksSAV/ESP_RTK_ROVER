@@ -1,62 +1,20 @@
 # FLASHING.md — Getting the Firmware onto the XIAO ESP32C6
 
-Three routes, easiest first:
+Two routes, easiest first:
 
 | Route | Needs | For |
 |---|---|---|
-| **[Web flashing](#1-web-flashing-1-click)** | Chrome or Edge, a USB cable | **XIAO ESP32C6 only.** No toolchain, no IDE, no drivers |
-| **[PlatformIO](#2-platformio-from-source)** | VS Code + PlatformIO | Anyone changing `config.h` or the K803 commands |
-| **[esptool](#3-esptool-manual)** | Python + esptool | CI, scripted installs, awkward setups |
+| **[PlatformIO](#1-platformio-from-source)** | VS Code + PlatformIO | Anyone changing `config.h` or the K803 commands |
+| **[esptool](#2-esptool-manual)** | Python + esptool | CI, scripted installs, awkward setups |
 
-- [Web flashing (1-click)](#1-web-flashing-1-click)
-- [PlatformIO (from source)](#2-platformio-from-source)
-- [esptool (manual)](#3-esptool-manual)
+- [PlatformIO (from source)](#1-platformio-from-source)
+- [esptool (manual)](#2-esptool-manual)
 - [First boot — what a good log looks like](#first-boot--what-a-good-log-looks-like)
-- [Publishing your own installer page (maintainers)](#publishing-your-own-installer-page-maintainers)
 - [Troubleshooting](#troubleshooting)
 
 ---
 
-## 1. Web flashing (1-click)
-
-### ▶ [https://alkssav.github.io/ESP_RTK_ROVER/install/](https://alkssav.github.io/ESP_RTK_ROVER/install/)
-
-[ESP Web Tools](https://esphome.github.io/esp-web-tools/) drives the ESP32 ROM bootloader
-straight from the browser over Web Serial. No Arduino IDE, no PlatformIO, and the XIAO's
-native USB needs no driver at all.
-
-### Requirements
-
-| | |
-|---|---|
-| Browser | **Chrome or Edge, desktop, version 89+**. Any Chromium-based browser with Web Serial |
-| Not supported | Safari, Firefox (no Web Serial) |
-| Page | Must be served over **HTTPS** (or `localhost`) |
-| Cable | A **data** USB cable. Charge-only cables enumerate nothing and are a classic time sink |
-
-### Steps
-
-1. Open **[the installer](https://alkssav.github.io/ESP_RTK_ROVER/install/)**.
-2. Plug the XIAO into USB-C. **Disconnect the receiver wiring first** — flash it standalone.
-3. Click **Connect**.
-4. Choose the serial port in the browser's dialog — `USB JTAG/serial debug unit` or similar.
-5. Click **Install**, confirm the erase prompt, and wait ~1–2 minutes.
-6. When it finishes, click **Logs & Console** to watch the first boot at 115200.
-
-### If the board is not detected
-
-Put it into download mode by hand:
-
-| Board | How |
-|---|---|
-| XIAO ESP32-C6 | Hold **BOOT (B)**, tap **RESET (R)**, release **BOOT** |
-
-Then click **Connect** again. Some clones need this every time; that is normal for boards
-without the auto-reset transistor pair.
-
----
-
-## 2. PlatformIO (from source)
+## 1. PlatformIO (from source)
 
 The route to take the moment you want to change a pin, the device name, the NMEA rate, or the
 K803 command sequence.
@@ -148,7 +106,7 @@ in the header.
 
 ---
 
-## 3. esptool (manual)
+## 2. esptool (manual)
 
 ```powershell
 pip install esptool
@@ -184,6 +142,9 @@ esptool --chip esp32c6 --port COM7 erase_flash
 
 > esptool v5 renamed some subcommands to hyphenated forms (`write-flash`, `erase-flash`,
 > `merge-bin`). If a command is rejected, try the other spelling.
+
+If the board does not enumerate, put it into download mode by hand: hold **BOOT (B)**, tap
+**RESET (R)**, release **BOOT**. Some XIAO clones need this every time.
 
 ---
 
@@ -326,130 +287,10 @@ which is how a receiver that answers every ping can still stream nothing.
 
 ---
 
-## Publishing your own installer page (maintainers)
-
-ESP Web Tools wants one **merged** binary plus a small JSON manifest, served over HTTPS.
-This repo publishes two, one per receiver, both for the same board: the ComNav K803 build and
-the u-blox ZED-F9P build. Everything lives in `install/`.
-
-### 1. Build
-
-```powershell
-pio run -e xiao_esp32c6_ble -e xiao_esp32c6_f9p
-```
-
-### 2. Take the merged images
-
-PlatformIO already produces one per environment — no `esptool merge_bin` step needed:
-
-```powershell
-copy .pio\build\xiao_esp32c6_ble\firmware.factory.bin install\firmware\xiao-c6-ble.bin
-copy .pio\build\xiao_esp32c6_f9p\firmware.factory.bin install\firmware\xiao-c6-f9p.bin
-```
-
-`firmware.factory.bin` is bootloader + partition table + application pre-merged, flashable at
-offset `0`. Verify both before publishing: **byte 0 must be `0xE9`** on the C6, because its
-bootloader lives at `0x0`.
-
-```powershell
-'0x{0:X2}' -f [System.IO.File]::ReadAllBytes('install\firmware\xiao-c6-ble.bin')[0]
-'0x{0:X2}' -f [System.IO.File]::ReadAllBytes('install\firmware\xiao-c6-f9p.bin')[0]
-```
-
-`tools/inspect_firmware.py` checks both images at once — magic byte, the dashboard embedded
-byte for byte, and that each copy in `install/firmware/` matches the build it came from. Run it
-before committing; it exits non-zero when any image is stale.
-
-### 3. Manifests
-
-One manifest per image. `install/manifest-xiao-c6-ble.json`:
-
-```json
-{
-  "name": "ESP_RTK_ROVER · Seeed Studio XIAO ESP32C6 (BLE)",
-  "version": "1.0.0",
-  "new_install_prompt_erase": true,
-  "builds": [
-    {
-      "chipFamily": "ESP32-C6",
-      "parts": [{ "path": "firmware/xiao-c6-ble.bin", "offset": 0 }]
-    }
-  ]
-}
-```
-
-`new_install_prompt_erase: true` offers a full erase on first install — worth keeping, since
-it clears whatever partition layout the board arrived with.
-
-> If your esp-web-tools version rejects `"ESP32-C6"`, upgrade it. C6 support arrived with
-> newer esptool-js releases.
-
-### 4. Installer page
-
-`install/index.html`:
-
-```html
-<script type="module"
-        src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
-
-<esp-web-install-button manifest="manifest-xiao-c6-ble.json">
-  <span slot="unsupported">Use Chrome or Edge on desktop.</span>
-  <span slot="not-allowed">This page must be served over HTTPS.</span>
-</esp-web-install-button>
-
-<esp-web-install-button manifest="manifest-xiao-c6-f9p.json">
-  <span slot="unsupported">Use Chrome or Edge on desktop.</span>
-  <span slot="not-allowed">This page must be served over HTTPS.</span>
-</esp-web-install-button>
-```
-
-The `unsupported` and `not-allowed` slots are worth filling in — without them, Safari and
-Firefox users see a button that simply does nothing.
-
-> **Publish one board, not five.** The image is keyed to a specific chip *and* a specific
-> pinout. The XIAO ESP32C6 is a single, known, unambiguous board, so a prebuilt image is
-> safe. Both images here are for that one board and differ only in how the receiver is
-> configured at boot, so the page asks for the **receiver**, not for the board.
-
-### 5. Publish
-
-GitHub Pages is already serving this repo from **`main` / root**, so committing the
-`install/` folder is all it takes — the installer lands at
-`https://alkssav.github.io/ESP_RTK_ROVER/install/`, alongside the
-[dashboard](https://alkssav.github.io/ESP_RTK_ROVER/web/rtk-monitor.html).
-
-Serve the manifest and the `.bin` from the **same origin** as the page, or configure CORS.
-Bump `version` in **both** manifests on every release so returning users are offered the update.
-
-### 6. Tag and publish the release
-
-The installer page is the *how*; a GitHub Release is the *what* — a pinned, downloadable copy of
-the two images with notes describing them. Tag the commit that holds the images, not an earlier
-one, so the release and the installer cannot drift apart:
-
-```powershell
-git tag -fa v1.0.0 -m "ESP_RTK_ROVER 1.0.0"
-git push origin main v1.0.0
-
-gh release create v1.0.0 `
-  install/firmware/xiao-c6-ble.bin `
-  install/firmware/xiao-c6-f9p.bin `
-  --title "ESP_RTK_ROVER v1.0.0" --notes-file RELEASE_NOTES.md
-```
-
-Both `.bin` files are attached to the release **and** stay in `install/firmware/`: the page flashes
-from the repository, the release assets are what someone downloading a known-good image uses.
-Keep the release note's version, the tag and the two manifests' `"version"` in step — the browser
-installer offers an update by comparing its own version against the manifest.
-
----
-
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| No port in the browser's dialog | Charge-only cable, board not in download mode | Swap the cable first — it is usually the cable. Then manual boot mode |
-| `Failed to connect: No serial data received` | Not in download mode | Hold BOOT, tap RESET, release BOOT, retry |
 | `A fatal error occurred: MD5 of file does not match` | Bad cable or a flaky hub | Short cable, direct port, drop the baud to 115200 |
 | Flash succeeds, board boot-loops | Wrong bootloader offset | Full erase, then reflash. C6 = `0x0` |
 | `invalid header: 0xffffffff`, `TG0WDT_SYS_RESET` **with the GNSS attached** | **Power sag, not firmware** | [HARDWARE.md → Power](HARDWARE.md#power) |
