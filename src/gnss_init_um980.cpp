@@ -1,6 +1,6 @@
-// Unicore UM980 (NebulasIV) - configure as an RTK rover over the same UART the
-// bridge then uses. ASCII counterpart of gnss_init.cpp (ComNav K803) and the
-// UBX one in gnss_init_ubx.cpp.
+// Unicore UM980 / UM982 (NebulasIV) - configure as an RTK rover over the same
+// UART the bridge then uses. ASCII counterpart of gnss_init.cpp (ComNav K803)
+// and the UBX one in gnss_init_ubx.cpp.
 //
 // Command reference: Unicore N4 Reference Commands Manual V2 EN R1.13
 // (UM980/UM981/UM982), plus what the shipped units were measured to do.
@@ -17,6 +17,10 @@
 //   * 1 PPS on the time pulse output (USE_PPS),
 //   * saves the configuration to flash.
 //
+// With GNSS_INIT_UM982 the same sequence additionally switches the receiver to
+// dual-antenna heading mode (MODE HEADING2) and asks for the two heading
+// sentences; see the #if GNSS_INIT_UM982 blocks below.
+//
 // RTCM3 corrections need no setup at all: the receiver identifies the RTCM
 // format on its own ("The receiver can automatically identify RTCM format, so
 // users do not need to specify the type of RTCM", manual 3.1), so the bytes a
@@ -28,12 +32,26 @@
 #include "config.h"
 #include "gnss_init.h"
 
-#if GNSS_INIT_UM980
+#if GNSS_INIT_UM980 || GNSS_INIT_UM982
 
 #if DEBUG_USB
 #define DBG(...) Serial.printf(__VA_ARGS__)
 #else
 #define DBG(...) ((void)0)
+#endif
+
+// Stringify a number so a baseline length can be concatenated into a command.
+#define STR_(x) #x
+#define STR(x) STR_(x)
+
+// What the boot log calls this unit, so one image cannot describe a UM980 as a
+// UM982 or hide the fact that the heading engine is in the picture.
+#if GNSS_INIT_UM982
+#define GNSS_MODEL "UM982"
+#define GNSS_ROLE "dual-antenna heading rover"
+#else
+#define GNSS_MODEL "UM980"
+#define GNSS_ROLE "RTK rover"
 #endif
 
 namespace {
@@ -60,10 +78,31 @@ static const Cmd kCommands[] = {
     // phone is about to receive.
     {"UNLOG", true, 1, 0},  // (manual 1.1) stop every output on the port in use
 
+#if GNSS_INIT_UM982
+    // Dual-antenna heading. FIXLENGTH: the two antennas are bolted to the same
+    // frame, so the baseline is constant and the engine constrains the solution
+    // with it (manual 3.5). Without this line the receiver reports no heading
+    // at all and the two sentences below are never emitted.
+    //
+    // MODE is a single switch - BASE / ROVER / HEADING2 - and the last command
+    // wins, so MODE ROVER SURVEY is deliberately NOT sent first: it would be
+    // overwritten here, and the heading profile has no SURVEY variant of its
+    // own (manual 3.5 lists FIXLENGTH, STATIC, VARIABLELENGTH, LOWDYNAMIC,
+    // TRACTOR). This line also takes a unit out of base mode.
+    {"MODE HEADING2 FIXLENGTH", true, 1, 0},  // (manual 3.5) UM982 only
+
+#if GNSS_UM982_BASELINE_CM > 0
+    // Measured baseline length in centimetres (manual 4.17). A wrong length is
+    // worse than none - the engine then trusts a number that is not true - so
+    // config.h ships 0 and the receiver measures the baseline itself.
+    {"CONFIG HEADING LENGTH " STR(GNSS_UM982_BASELINE_CM), true, 1, 0},
+#endif
+#else
     // A unit left in base mode never fixes. MODE ROVER clears that; SURVEY is
     // the UM980 default profile anyway (manual 3.1), so the bare form is used -
     // it is the one measured on a shipped unit (field).
     {"MODE ROVER", true, 1, 0},
+#endif
 
     // 1 Hz NMEA. The short form is the UM980 one: "<message> [COMn] <rate>",
     // e.g. "GPGGA COM2 1" (manual 7.2.x). Each sentence is emitted for every
@@ -77,11 +116,33 @@ static const Cmd kCommands[] = {
     {"GPVTG " GNSS_UM980_PORT " 1", true, 1, 0},
     {"GPZDA " GNSS_UM980_PORT " 1", true, 1, 0},
 
+#if GNSS_INIT_UM982
+    // True heading of the ANT1 -> ANT2 baseline. THS is the standard NMEA
+    // sentence for it - it replaced HDT in NMEA 0183 4.10 (manual 7.2.10) - so
+    // an app that knows heading can read it without a proprietary log.
+    // UM982 only: a UM980 rejects the sentence.
+    {"GPTHS " GNSS_UM980_PORT " 1", true, 1, 0},
+
+    // Heading, pitch and roll in one sentence (manual 7.4.9). Not standard
+    // NMEA, and no GIS app parses it - it is what the dashboard reads for the
+    // tilt. UM982 only.
+    {"GPHPR " GNSS_UM980_PORT " 1", true, 1, 0},
+#endif
+
 #if USE_PPS
     // 1 Hz, 100 ms high, rising edge, GPS time base (manual 4.30). A unit
     // without PPS support answers a parse error; that lands in the WARN count
     // on purpose, so the missing time reference is visible at boot.
     {"CONFIG PPS ENABLE GPS POSITIVE 100000 1000 0 0", true, 1},
+#endif
+
+#if GNSS_INIT_UM982
+    // Read the operating mode back before saving (manual 3.2). MODE is a single
+    // switch, so this is what proves the receiver is actually in HEADING2 with
+    // the intended heading profile rather than still in BASE or ROVER: the
+    // answer lands in the boot log as "#MODE,...,MODE HEADING2,HEADINGMODE
+    // FIXLENGTH,...".
+    {"MODE", true, 1, 0},
 #endif
 
     // Last, and the slowest answer in the sequence: the flash write takes a
@@ -146,7 +207,7 @@ GnssInitStatus gnssInit(HardwareSerial &ser) {
   GnssInitStatus st{};
   st.result = GNSS_INIT_OK;
 
-  DBG("\n[GNSS] UM980 rover init on %s\n", GNSS_UM980_PORT);
+  DBG("\n[GNSS] %s rover init on %s\n", GNSS_MODEL, GNSS_UM980_PORT);
 
   // ---- 1. find the receiver -------------------------------------------------
   // A UM980 turns up at 115200 after RESET (manual 1.1: RESET restores the baud
@@ -228,7 +289,7 @@ GnssInitStatus gnssInit(HardwareSerial &ser) {
     st.result = GNSS_INIT_WARN;
     DBG("[GNSS] init done with %u REJECTED command(s)\n", st.rejected);
   } else {
-    DBG("[GNSS] init done - UM980 is a 1 Hz RTK rover on %s\n",
+    DBG("[GNSS] init done - %s is a 1 Hz %s on %s\n", GNSS_MODEL, GNSS_ROLE,
         GNSS_UM980_PORT);
   }
   if (st.noReply && st.result != GNSS_INIT_NO_REPLY)
@@ -237,4 +298,4 @@ GnssInitStatus gnssInit(HardwareSerial &ser) {
   return st;
 }
 
-#endif  // GNSS_INIT_UM980
+#endif  // GNSS_INIT_UM980 || GNSS_INIT_UM982

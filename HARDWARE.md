@@ -14,6 +14,7 @@ and a power bank. Four wires between the boards.
 - [Wiring — XIAO ESP32-C6](#wiring--xiao-esp32-c6)
 - [Power](#power)
 - [Antenna](#antenna)
+  - [Two antennas (UM982)](#two-antennas-um982)
 - [Housing](#housing)
 - [PPS (optional)](#pps-optional)
 - [Bench test before you go out](#bench-test-before-you-go-out)
@@ -98,7 +99,9 @@ Identify the pins on **your** board before powering anything:
 ## Wiring — XIAO ESP32-C6
 
 Build env `xiao_esp32c6_ble` (K803) and `xiao_esp32c6_f9p` (u-blox) use the same wiring:
-`UART1`, `PIN_GNSS_RX=17`, `PIN_GNSS_TX=16`.
+`UART1`, `PIN_GNSS_RX=17`, `PIN_GNSS_TX=16`. So do `xiao_esp32c6_um980` and
+`xiao_esp32c6_um982` — a second antenna on a UM982 goes into the receiver's own RF connector,
+not into the ESP32.
 
 | K803 board | XIAO pad | GPIO | Note |
 |---|---|---|---|
@@ -187,6 +190,46 @@ Brightness is `LED_RGB_BRIGHTNESS` (0–255, default 96 ≈ one third) and the w
 switches off with `USE_RGB_STATUS_LED 0` in `src/config.h`, in which case only the on-board
 LED reports the state, by rhythm alone. D4/D5 double as I2C SDA/SCL, which this firmware does
 not use.
+
+---
+
+### Two antennas (UM982)
+
+A **Unicore UM982** carries two RF inputs and computes heading from the baseline between them, so
+the rover gets an orientation without a compass — and without the magnetic interference that
+makes a compass useless next to a battery and a radio.
+
+| | |
+|---|---|
+| ANT1 | **Master** — the antenna the position refers to, and the start of the baseline vector |
+| ANT2 | **Slave** — the far end of the baseline |
+| Heading | Clockwise angle from **true north to the ANT1 → ANT2 baseline** (manual 3.5) |
+| Pitch / roll | The tilt of that baseline, in `$GNHPR` |
+
+What that means in practice:
+
+- **Heading is a property of the mounting, not of the receiver.** Put ANT2 towards the front of
+  the rover and 0° means "facing north"; rotate the pair and every heading shifts with it. Fix the
+  arrangement once, write it down, and mount the antennas the same way every time.
+- **The baseline has to be solid.** The firmware configures `MODE HEADING2 FIXLENGTH` — the two
+  antennas are bolted to the same frame, so the receiver constrains the solution with a constant
+  distance. Anything that lets the pair flex (a plastic bracket, a telescopic mast that is not
+  locked) turns the heading into noise.
+- **Longer baseline, better heading.** Heading accuracy scales with the distance between the
+  antennas; a few centimetres of separation is not enough for a usable angle. Mount them as far
+  apart as the frame allows.
+- **Set `GNSS_UM982_BASELINE_CM`** in `src/config.h` to the measured distance between the two
+  antenna **phase centres** once you know it, and reflash. It ships at `0`, which makes the
+  receiver measure the baseline itself — a wrong length is worse than none, because the engine
+  then trusts a number that is not true.
+- **Both antennas need sky.** Heading needs a fix on both, and it is only as good as the
+  corrections: `$GNHPR`'s quality field reads `rtk fixed` with a resolved baseline and `single`
+  without corrections, where the angle is still reported but wanders.
+- **Cable lengths matter less than the sky.** Two identical antennas on equal-length cables keep
+  the phase centres predictable; two different antennas do not.
+
+Nothing extra is wired to the ESP32: both antennas go into the receiver's own RF connectors and
+the UART stays the same four wires as above.
 
 ---
 

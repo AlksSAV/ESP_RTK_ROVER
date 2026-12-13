@@ -114,7 +114,7 @@ function check(what, got, want) {
   }
 }
 
-const reset = () => run('S.bestpos = null; S.dirty = true; render()');
+const reset = () => run('S.bestpos = null; S.ths = null; S.hpr = null; S.dirty = true; render()');
 
 // --- 1. BESTPOSA reaches the parser at all --------------------------------
 console.log('\n1. #BESTPOSA survives the transport filter');
@@ -193,8 +193,37 @@ run('S.bad = 0');
 feed('$GPGGA,155506.00,4515.6961628,N,03807.8390353,E,1,16,0.8,4.7351,M,13.724,M,,*00');
 check('bad checksum counter', run('S.bad'), 1);
 
-// --- 8. every element the render path writes to exists in the markup ----
-console.log('\n8. no render() target is missing from the HTML');
+// --- 8. dual-antenna attitude: THS and HPR -----------------------------
+// Examples from the Unicore N4 manual, §7.2.10 and §7.4.9.
+console.log('\n8. heading sentences from a dual-antenna receiver');
+const THS = nmea('GNTHS,341.3344,A');
+const HPR = nmea('GNHPR,074615.00,320.9610,-66.1712,000.0000,4,47,0.00,0999');
+
+reset();
+check('card hidden before any heading', els.get('attitudeCard').hidden, true);
+
+feed(THS);
+run('render()');
+check('heading from THS', text('hdg'), '341.33 °');
+check('mode from THS', text('hdgMode'), 'valid');
+check('card visible', els.get('attitudeCard').hidden, false);
+check('pitch without HPR', text('pitch'), '–');
+
+feed(HPR);
+run('render()');
+check('heading from HPR', text('hdg'), '320.96 °');
+check('pitch', text('pitch'), '-66.17 °');
+check('roll', text('roll'), '0.00 °');
+check('quality', text('hdgMode'), 'rtk fixed');
+
+// The same rule as BESTPOSA: a heading that stopped arriving is not the
+// rover's heading any more.
+console.log('\n9. attitude ages out after 5 s');
+run('S.thsMs = performance.now() - 6000; S.hprMs = performance.now() - 6000; render()');
+check('card hidden', els.get('attitudeCard').hidden, true);
+
+// --- 10. every element the render path writes to exists in the markup ---
+console.log('\n10. no render() target is missing from the HTML');
 const missing = [...els.keys()].filter(id => !html.includes(`id="${id}"`));
 check('unknown element ids', missing.length ? missing.join(',') : 'none', 'none');
 

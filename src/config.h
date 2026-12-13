@@ -77,8 +77,38 @@
 // the port, so a wrong value here means commands that are accepted but
 // configure a port nothing listens to. Check it against the board you have and
 // in the boot log.
+//
+// A UM982 uses the same Unicore ASCII set, so the same define names its port.
 #ifndef GNSS_UM980_PORT
 #define GNSS_UM980_PORT "COM1"
+#endif
+
+// ---------------------------------------------------------------------------
+// Receiver init - Unicore UM982 as a dual-antenna RTK rover (ASCII)
+// ---------------------------------------------------------------------------
+// Same command set as the UM980, plus the two-antenna heading engine:
+// MODE HEADING2 switches the receiver to heading mode, where it measures the
+// baseline between ANT1 (master) and ANT2 (slave) and reports its true heading
+// as $GNTHS (manual 3.5, 7.2.10) and as $GNHPR with pitch and roll (7.4.9).
+// Both sentences are UM982-only; a UM980 rejects them.
+//
+// Heading is the angle from true north to the ANT1 -> ANT2 baseline, clockwise,
+// so which way the rover points depends on which antenna is in front - see
+// HARDWARE.md.
+#ifndef GNSS_INIT_UM982
+#define GNSS_INIT_UM982 0
+#endif
+
+// Fixed baseline length between the two antennas, in centimetres, and the
+// tolerable error on it (manual 4.17 CONFIG HEADING LENGTH). The engine uses
+// it as a constraint, which is what makes the heading repeatable.
+//
+// 0 = do not send the command and let the receiver measure the baseline itself.
+// That is the honest default: a wrong length is worse than none, because the
+// engine then trusts a number that is not true. Set it to the measured
+// distance between the two antenna phase centres once you know it.
+#ifndef GNSS_UM982_BASELINE_CM
+#define GNSS_UM982_BASELINE_CM 0
 #endif
 
 // UBX-CFG-NAV5 dynamic model: 0 portable, 2 stationary, 3 pedestrian,

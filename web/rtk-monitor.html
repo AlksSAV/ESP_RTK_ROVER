@@ -258,6 +258,18 @@
     </div>
   </div>
 
+  <div class="card" id="attitudeCard" hidden>
+    <h2>Attitude <span class="spacer"></span>
+      <span style="font-weight:400;text-transform:none;letter-spacing:0">THS · HPR — dual antenna</span>
+    </h2>
+    <div class="grid">
+      <div class="cell"><div class="k">Heading</div><div class="v" id="hdg">–</div></div>
+      <div class="cell"><div class="k">Pitch</div><div class="v" id="pitch">–</div></div>
+      <div class="cell"><div class="k">Roll</div><div class="v" id="roll">–</div></div>
+      <div class="cell"><div class="k">Heading fix</div><div class="v" id="hdgMode">–</div></div>
+    </div>
+  </div>
+
   <div class="card">
     <h2>Raw NMEA <span class="spacer"></span>
       <button class="sm" id="btnPause">Pause</button>
@@ -291,6 +303,7 @@ const $ = id => document.getElementById(id);
 const S = {
   gga: null, gst: null, gsa: null, rmc: null, vtg: null, zda: null,
   bestpos: null, bestposMs: 0,
+  ths: null, thsMs: 0, hpr: null, hprMs: 0,
   bytes: 0, sentences: 0, bad: 0,
   rateBytes: 0, rate: 0, lastFixMs: 0,
   lines: [], paused: false, dirty: true,
@@ -469,6 +482,28 @@ function handleSentence(line) {
       if (f.length < 5) break;
       S.zda = { day: f[2], month: f[3], year: f[4] };
       break;
+
+    // True heading of the ANT1 -> ANT2 baseline, standard NMEA since 4.10
+    // (Unicore manual 7.2.10). The mode field is A (valid) or V (not yet), so
+    // a V heading is kept - it is where the baseline points - but not claimed
+    // as a solution.
+    case 'THS':
+      if (f.length < 3) break;
+      S.ths = { heading: parseFloat(f[1]), mode: f[2] };
+      S.thsMs = performance.now();
+      break;
+
+    // $GNHPR,utc,heading,pitch,roll,qf,sats,age,stn (Unicore manual 7.4.9).
+    // Not standard NMEA: it is the only sentence that carries pitch and roll,
+    // and its qf is the heading engine's own verdict, not GGA's.
+    case 'HPR':
+      if (f.length < 6) break;
+      S.hpr = {
+        utc: f[1], heading: parseFloat(f[2]), pitch: parseFloat(f[3]),
+        roll: parseFloat(f[4]), qf: f[5], sats: f[6], age: f[7], stn: f[8],
+      };
+      S.hprMs = performance.now();
+      break;
   }
   S.dirty = true;
 }
@@ -493,9 +528,34 @@ const html = (id, s) => { $(id).innerHTML = s; };
 // the banner falls back to GGA rather than claiming RTK FIXED indefinitely.
 const BESTPOS_STALE_MS = 5000;
 
+// Same reasoning for the heading sentences: an attitude from a link that has
+// been dead for a while is not the attitude of the rover any more.
+const ATTITUDE_STALE_MS = 5000;
+
+// HPR field 6 - the heading engine's own quality, same scale as GGA's.
+const HEADING_QF = {
+  '0': ['invalid',    'var(--bad)'],
+  '1': ['single',     'var(--ink-dim)'],
+  '2': ['dgps',       'var(--accent)'],
+  '4': ['rtk fixed',  'var(--ok)'],
+  '5': ['rtk float',  'var(--warn)'],
+  '6': ['dead reck.', 'var(--warn)'],
+  '7': ['manual',     'var(--ink-dim)'],
+  '8': ['extra wl',   'var(--accent)'],
+  '9': ['sbas',       'var(--accent)'],
+};
+
 function render() {
   if (S.bestpos && performance.now() - S.bestposMs > BESTPOS_STALE_MS) {
     S.bestpos = null;
+    S.dirty = true;
+  }
+  if (S.ths && performance.now() - S.thsMs > ATTITUDE_STALE_MS) {
+    S.ths = null;
+    S.dirty = true;
+  }
+  if (S.hpr && performance.now() - S.hprMs > ATTITUDE_STALE_MS) {
+    S.hpr = null;
     S.dirty = true;
   }
   if (!S.dirty) { renderStats(); return; }
@@ -625,6 +685,29 @@ function render() {
     set('date', `20${d.slice(4, 6)}-${d.slice(2, 4)}-${d.slice(0, 2)}`);
   }
 
+  // Attitude - a dual-antenna receiver (UM982) is the only thing that sends
+  // THS / HPR, so the card appears on its own when the sentences start arriving
+  // and stays hidden on every other receiver.
+  const hpr = S.hpr, ths = S.ths;
+  if (hpr || ths) {
+    $('attitudeCard').hidden = false;
+    const hdg = hpr && isFinite(hpr.heading) ? hpr.heading : (ths ? ths.heading : null);
+    html('hdg', n(hdg, 2, '°'));
+    html('pitch', n(hpr ? hpr.pitch : null, 2, '°'));
+    html('roll', n(hpr ? hpr.roll : null, 2, '°'));
+    if (hpr) {
+      const [label, color] = HEADING_QF[hpr.qf] || [`qf ${hpr.qf}`, 'var(--ink-dim)'];
+      set('hdgMode', label);
+      $('hdgMode').style.color = color;
+    } else {
+      // Without HPR the only status is THS's mode indicator.
+      set('hdgMode', ths.mode === 'A' ? 'valid' : 'not valid');
+      $('hdgMode').style.color = ths.mode === 'A' ? 'var(--ok)' : 'var(--bad)';
+    }
+  } else {
+    $('attitudeCard').hidden = true;
+  }
+
   if (!S.paused) {
     const el = $('log');
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
@@ -714,6 +797,8 @@ function onDisconnected() {
   txChar = null;
   partial = '';
   S.bestpos = null;
+  S.ths = null;
+  S.hpr = null;
   S.dirty = true;
   setStatus('Disconnected');
   $('btnConnect').textContent = 'Connect';
@@ -772,6 +857,8 @@ function connectWs() {
     ws = null;
     partial = '';
     S.bestpos = null;
+    S.ths = null;
+    S.hpr = null;
     S.dirty = true;
     $('btnConnect').textContent = 'Connect';
     if (!wsWanted) { setStatus('Not connected'); return; }

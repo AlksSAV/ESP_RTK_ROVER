@@ -18,7 +18,8 @@ antenna, turned into a BLE RTK rover that any mobile GIS app can talk to.
 
 The bridge is **receiver-agnostic**: the firmware configures whichever receiver is attached over
 its own protocol at boot, then passes bytes both ways. The same board, wiring and phone apps work
-with a **ComNav K803**, a **u-blox ZED-F9P / X20P** or a **Unicore UM980**.
+with a **ComNav K803**, a **u-blox ZED-F9P / X20P**, a **Unicore UM980** or a **Unicore UM982**
+with two antennas.
 
 ```
   phone  (NTRIP client + GIS app)
@@ -67,7 +68,7 @@ Use at your own risk.
 
 | Item |
 |---|
-| A multi-band GNSS/RTK receiver board — **ComNav K803**, **u-blox ZED-F9P / X20P** or **Unicore UM980** |
+| A multi-band GNSS/RTK receiver board — **ComNav K803**, **u-blox ZED-F9P / X20P**, **Unicore UM980** or **Unicore UM982** |
 | [Seeed Studio XIAO ESP32C6](https://www.seeedstudio.com/Seeed-Studio-XIAO-ESP32C6-p-5884.html) |
 | **Beitian BT-800D** antenna, on the pole above the electronics |
 | USB power bank, wire, heat-shrink |
@@ -104,6 +105,7 @@ Pick the matching build environment:
 | **ComNav K803** | ComNav ASCII (`INTERFACEMODE`, `LOG`) | `xiao_esp32c6_ble` (default) |
 | **u-blox ZED-F9P / ZED-X20P** | UBX (`CFG-*` / `CFG-VALSET`) | `xiao_esp32c6_f9p` |
 | **Unicore UM980** | Unicore ASCII | `xiao_esp32c6_um980` |
+| **Unicore UM982** (two antennas) | Unicore ASCII + heading mode | `xiao_esp32c6_um982` |
 
 **ComNav K803** — the default. The ESP32 drives it over ComNav ASCII: `INTERFACEMODE` puts the
 port into RTCM auto-detect, `LOG`/`UNLOG` set the NMEA output, `SAVECONFIG` persists it. Full
@@ -135,6 +137,29 @@ pio run -e xiao_esp32c6_um980 -t upload
 > ⚠️ **The UM980 sequence has not been run against a real unit yet.** The syntax is taken from the
 > Unicore N4 Reference Commands Manual (V2 EN R1.13) and from what a shipped UM980 was measured to
 > answer — the boot log is where to confirm it on hardware.
+
+**Unicore UM982** — the same Unicore ASCII sequence as the UM980, plus the two-antenna heading
+engine. `MODE HEADING2 FIXLENGTH` switches the receiver into heading mode, where it measures the
+baseline between **ANT1** (master) and **ANT2** (slave) and streams the angle as standard NMEA
+`$GNTHS` plus `$GNHPR` with pitch and roll. The dashboard grows an **Attitude** card as soon as
+those sentences arrive.
+
+```powershell
+pio run -e xiao_esp32c6_um982 -t upload
+```
+
+Heading is measured from **true north to the ANT1 → ANT2 baseline**, clockwise, so which antenna
+sits in front defines what "0°" means. Mount the pair the same way every time and note it down —
+[HARDWARE.md → Two antennas](HARDWARE.md#two-antennas-um982).
+
+> ⚠️ **Heading needs a fix on both antennas and a resolved baseline.** With no corrections the
+> receiver still reports a heading, but `$GNHPR`'s quality field says `single` rather than
+> `rtk fixed`, and the number wanders. Treat it as a direction of travel aid, not as a
+> surveyed azimuth.
+
+> ⚠️ **The UM982 sequence has not been run against a real unit either.** It is the UM980 sequence
+> plus `MODE HEADING2 FIXLENGTH`, `GPTHS` and `GPHPR`, all quoted from the same manual; the boot
+> log prints the receiver's own `MODE` answer, which is where the heading mode gets confirmed.
 
 ---
 
@@ -202,7 +227,9 @@ Two ways to get data:
 12 sats, HDOP 1.04, correction age 1.0 s, base 0004, position decoded live.*
 
 One self-contained HTML file. Decodes the stream live: fix quality, position, σ values, DOPs,
-correction age, and a raw NMEA log with checksum errors highlighted. If the receiver is asked for
+correction age, and a raw NMEA log with checksum errors highlighted. On a dual-antenna receiver
+(UM982) it also grows an **Attitude** card — heading, pitch and roll from `$GNTHS` / `$GNHPR`.
+If the receiver is asked for
 `LOG COM3 BESTPOSA ONTIME 1` (`COM3` being the port the ESP32 sits on, `GNSS_CMD_PORT`), the
 dashboard also shows the engine's own verdict — Pos type
 (`SINGLE` / `PSRDIFF` / `NARROW_FLOAT` / `NARROW_INT`) and σ straight from the RTK engine. Nothing
@@ -220,7 +247,7 @@ is uploaded anywhere — your position stays in your browser.
 
 Firmware layout: `src/main.cpp` moves bytes, `src/gnss_init.cpp` configures the K803,
 `src/gnss_init_ubx.cpp` configures a u-blox F9P or X20P, `src/gnss_init_um980.cpp` a Unicore
-UM980, `src/gnss_fix.cpp` parses GGA and
+UM980 or a UM982 in dual-antenna heading mode, `src/gnss_fix.cpp` parses GGA and
 drives the LED, `src/link_ble.cpp` implements the BLE transport and
 `src/link_wifi.cpp` the Wi-Fi AP / WebSocket.
 
