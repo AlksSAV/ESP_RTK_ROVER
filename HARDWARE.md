@@ -144,12 +144,20 @@ counts as no fix at all.
 
 | Pattern | Meaning |
 |---|---|
-| **Steady on** (RGB green) | RTK FIXED — `GGA` quality 4, the solution you can stake out with |
-| **Fast blink**, 200 ms period (RGB yellow) | RTK FLOAT — quality 5, corrections are arriving but not resolved |
-| **Slow blink**, 2 s period (RGB blue) | A position, but not an RTK one — quality 1/2/3 (SINGLE, DGPS, PPS) |
-| **One short flash** every 3 s (RGB red) | No position — quality 0, or no `GGA` for 4 s |
-| **Double flash**, 1 s period (RGB yellow) | Boot init: the receiver answered, but rejected some commands |
-| **Triple flash**, 1 s period (RGB red) | Boot init: nothing came back on the UART — wiring, power, or a dead unit |
+| **Steady on**, green | RTK FIXED — `GGA` quality 4, the solution you can stake out with |
+| **Blinking**, green | RTK FLOAT — quality 5, corrections are arriving but not resolved |
+| **Steady on**, blue | A position, but not an RTK one — quality 1/2/3 (SINGLE, DGPS, PPS) |
+| **Blinking**, blue | Boot init: the receiver answered, but rejected some commands |
+| **Blinking**, red | No position — quality 0, or no `GGA` for 4 s |
+| **Steady on**, red | Boot init: nothing came back on the UART — wiring, power, or a dead unit |
+
+The colour gives the category — green is RTK, blue is "working, but not RTK", red is
+"no solution" — and steady versus blinking gives the sub-state. The part has only its three
+primaries, with no second die to mix yellow from, so six states fill exactly those six cells.
+Blinking is `LED_BLINK_PERIOD_MS` (default 500 ms, half on) in `src/config.h`: a slow rhythm
+survives distance and daylight, where a fast flicker averages out to a dim glow. Red steady
+rather than red blinking is deliberate — an unlit pole reads as a broken build, and a cold
+start that blinks red for a few seconds is not an alarm.
 
 The two fault patterns are **latched**: they survive a later fix and a phone connecting,
 because a receiver that did not answer at boot is not repaired by a client showing up.
@@ -157,14 +165,16 @@ The rest follow the live stream, and the current state is repeated in the `[STAT
 the USB console as `fix no fix` / `single` / `float` / `rtk fixed`.
 
 > The LED says nothing about whether a phone is connected. With the fix now on the LED, use
-> the `[STAT]` line or the dashboard for that.
+> the `[STAT]` line or the dashboard for that. The on-board LED is single-colour and so
+> shows only *steady or blinking* — it cannot tell FIXED from FLOAT, or SINGLE from WARN.
 
 ### RGB status LED
 
-The same rhythm runs on a three-colour LED with a **common anode**, so the pattern also
-carries colour — readable from further away than the single on-board LED, and "green steady"
-needs no counting of flashes. `src/status_led.cpp` drives it with PWM (`LEDC`, 8-bit, 1 kHz);
-each channel is inverted, because a common-anode LED lights when its pin is pulled low.
+The same steady-or-blinking rhythm runs on a three-colour LED with a **common anode**, so the
+colour carries the category and the rhythm the sub-state — readable from further away than the
+single on-board LED, which has no colour to give. `src/status_led.cpp` drives it with PWM
+(`LEDC`, 8-bit, 1 kHz); each channel is inverted, because a common-anode LED lights when its
+pin is pulled low.
 
 | Colour | GPIO | XIAO pad |
 |---|---|---|
@@ -175,7 +185,8 @@ each channel is inverted, because a common-anode LED lights when its pin is pull
 
 Brightness is `LED_RGB_BRIGHTNESS` (0–255, default 96 ≈ one third) and the whole feature
 switches off with `USE_RGB_STATUS_LED 0` in `src/config.h`, in which case only the on-board
-LED blinks. D4/D5 double as I2C SDA/SCL, which this firmware does not use.
+LED reports the state, by rhythm alone. D4/D5 double as I2C SDA/SCL, which this firmware does
+not use.
 
 ---
 

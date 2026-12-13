@@ -38,16 +38,20 @@ static GnssInitStatus gnssStatus = {GNSS_INIT_SKIPPED, 0, 0};
 // ---------------------------------------------------------------------------
 // Status LED
 // ---------------------------------------------------------------------------
-// Blink pattern reports the receiver's own solution, read passively from GGA
-// (see gnss_fix.cpp) - the LED sits on the pole, so "how good is the fix" is
-// the only question worth answering there. The rhythm runs on both the on-board
-// LED and the RGB LED; the RGB one also carries the colour:
-//   rtk fixed → steady green      (nothing else is steady, so it reads at a glance)
-//   float     → yellow fast blink (200 ms period, 100 ms on)
-//   single    → blue slow blink   (2 s period, 100 ms on)
-//   no fix    → red short flash every 3 s - alive, but no position
-//   warn      → yellow double flash (1 s period, 2×60 ms on, short pause)
-//   no reply  → red triple flash (1 s period, 3×60 ms on, short pauses)
+// The LED reports the receiver's own solution, read passively from GGA (see
+// gnss_fix.cpp) - the LED sits on the pole, so "how good is the fix" is the
+// only question worth answering there. The part has only its three primaries
+// and only two rhythms are used, which is exactly six cells for six states:
+// colour gives the category, steady or blinking gives the sub-state.
+//   rtk fixed → green steady  (RTK working)
+//   float     → green blink   (RTK working, not resolved yet)
+//   single    → blue steady   (works, but not RTK)
+//   warn      → blue blink    (works, but init rejected some commands)
+//   no fix    → red blink     (searching - the normal cold-start state)
+//   no reply  → red steady    (receiver silent - wiring, power or a dead unit)
+// Red steady rather than red blinking is deliberate: an unlit pole would read
+// as a broken build, and a cold start that blinks red for a few seconds is not
+// an alarm.
 enum LedPattern : uint8_t {
   LED_PATTERN_FIXED,
   LED_PATTERN_FLOAT,
@@ -77,18 +81,16 @@ static void ledInit() {
   ledSet(false);
 }
 
-// Colour for the same pattern. FLOAT and WARN share yellow, NO_FIX and
-// NO_REPLY share red: the two are told apart by the flash count, as before.
+// Colour for the same pattern: green is RTK, blue is "working, but not RTK",
+// red is "no solution". Each pair is told apart by the rhythm in ledTask().
 static RgbColor colorForPattern(LedPattern p) {
   switch (p) {
     case LED_PATTERN_FIXED:
-      return RGB_GREEN;
     case LED_PATTERN_FLOAT:
-      return RGB_YELLOW;
+      return RGB_GREEN;
     case LED_PATTERN_SINGLE:
-      return RGB_BLUE;
     case LED_PATTERN_WARN:
-      return RGB_YELLOW;
+      return RGB_BLUE;
     default:  // NO_FIX, NO_REPLY
       return RGB_RED;
   }
@@ -123,28 +125,13 @@ static void ledTask() {
   const LedPattern p =
       faultLatched ? faultPattern : patternForFix(gnssFixState());
 
-  bool on = false;
-  switch (p) {
-    case LED_PATTERN_FIXED:
-      on = true;
-      break;
-    case LED_PATTERN_FLOAT:
-      on = (t % 200) < 100;
-      break;
-    case LED_PATTERN_SINGLE:
-      on = (t % 2000) < 100;
-      break;
-    case LED_PATTERN_NO_FIX:
-      on = (t % 3000) < 60;
-      break;
-    case LED_PATTERN_WARN:
-      on = t % 1000 < 60 || (t % 1000 > 200 && (t % 1000) < 260);
-      break;
-    case LED_PATTERN_NO_REPLY:
-      on = t % 1000 < 60 || (t % 1000 > 150 && (t % 1000) < 210) ||
-           (t % 1000 > 300 && (t % 1000) < 360);
-      break;
-  }
+  // Steady: FIXED (the fix you can stake out with), SINGLE (a position, but
+  // not an RTK one) and NO_REPLY (nothing to wait for - go and look at the
+  // wiring). Everything else blinks: that state is still moving.
+  const bool steady = p == LED_PATTERN_FIXED || p == LED_PATTERN_SINGLE ||
+                      p == LED_PATTERN_NO_REPLY;
+  const bool on = steady ||
+                  (t % LED_BLINK_PERIOD_MS) < (LED_BLINK_PERIOD_MS / 2);
 
   // loop() calls this on every pass, so write only when the output changes.
   // Unconditional PWM writes would cost three LEDC calls tens of thousands of

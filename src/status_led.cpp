@@ -20,8 +20,6 @@ Rgb channelsOf(RgbColor color) {
       return {0, 255, 0};
     case RGB_BLUE:
       return {0, 0, 255};
-    case RGB_YELLOW:
-      return {255, 180, 0};
     default:
       return {0, 0, 0};
   }

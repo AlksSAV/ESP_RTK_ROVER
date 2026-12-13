@@ -113,7 +113,8 @@ pio run -e xiao_esp32c6_um980 -t upload
 ```
 
 For a **link test with no receiver wired at all** (`nmea_sim.cpp` reports a fixed position with
-GGA quality 4, so BLE, the Wi-Fi AP, a GIS app and the status LED can all be verified on a desk):
+GGA quality 4, so BLE, the Wi-Fi AP, a GIS app and the status LED — steady green — can all be
+verified on a desk):
 
 ```powershell
 pio run -e xiao_esp32c6_sim -t upload

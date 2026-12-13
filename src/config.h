@@ -241,14 +241,10 @@
 #define DEBUG_USB 1  // stats + link state on the USB console (UART0)
 #define DEBUG_STATS_MS 5000
 
-// The LED reports the receiver's own solution, read passively from GGA:
-//   rtk fixed → steady on     (a fix you can stake out with)
-//   float     → fast blink    (200 ms period)
-//   single    → slow blink    (2 s period)
-//   no fix    → single short flash every 3 s, i.e. still alive
-//   init fault → double / triple flash, latched (see main.cpp)
-//
-// The same rhythm also drives the RGB LED below, which adds colour on top.
+// The LED reports the receiver's own solution, read passively from GGA. This
+// LED is single-colour, so it carries only the rhythm: steady on for rtk fixed,
+// single and no reply; blinking for float, an init fault and no fix. The colour
+// split is on the RGB LED below - see main.cpp for the full map.
 #define USE_STATUS_LED 1
 #ifndef LED_ACTIVE_LOW
 #define LED_ACTIVE_LOW 1  // XIAO ESP32-C6 built-in LED is active-low
@@ -292,6 +288,11 @@
 // pole, so the default runs at roughly a third.
 #ifndef LED_RGB_BRIGHTNESS
 #define LED_RGB_BRIGHTNESS 96
+#endif
+// Blink period in ms, half on and half off. The LED is read from across a
+// field, where a fast flicker averages out to a dim glow; 500 ms survives that.
+#ifndef LED_BLINK_PERIOD_MS
+#define LED_BLINK_PERIOD_MS 500
 #endif
 
 // How long a GGA stays believable. The receiver is configured for 1 Hz, so
