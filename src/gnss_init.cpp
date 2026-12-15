@@ -32,8 +32,11 @@ enum Reply : uint8_t { REPLY_NONE, REPLY_OK, REPLY_REJECTED };
 // maxRetries — how many times to retry a command that returns no reply.
 // Commands that answer "Invalid" are not retried (the receiver is alive and
 // the command is genuinely unsupported), so REJECTED never triggers a retry.
+//
+// A %s in fmt is the receiver port (NVS setting or GNSS_CMD_PORT); commands
+// without it are sent verbatim.
 struct Cmd {
-  const char *text;
+  const char *fmt;
   bool expectReply;
   uint8_t maxRetries;
 };
@@ -45,9 +48,9 @@ struct Cmd {
 // maxRetries=2 on commands that may need a brief settle time (e.g. UNLOGALL
 // clears a log before the next command lands). Most commands get one shot.
 static const Cmd kCommands[] = {
-    {"UNLOGALL " GNSS_CMD_PORT, true, 2},  // (V3.1 2.2.31)
-    {"UNLOGALL COM2", false, 1},           // (V3.1 2.2.31) - for legacy boards wired to COM2
-    {"UNLOGALL COM3", false, 1},           // (V3.1 2.2.31) - for legacy boards wired to COM3
+    {"UNLOGALL %s", true, 2},  // (V3.1 2.2.31)
+    {"UNLOGALL COM2", false, 1},  // (V3.1 2.2.31) - for legacy boards wired to COM2
+    {"UNLOGALL COM3", false, 1},  // (V3.1 2.2.31) - for legacy boards wired to COM3
 
     {"FIX NONE", true, 1},  // clear a leftover base coordinate (V3.1 2.2.6 has FIX position,
                             // FIX NONE may not be documented but works on shipped units)
@@ -73,13 +76,13 @@ static const Cmd kCommands[] = {
     // (GNSS/INS integrated) instead of an honest 4 (RTK FIXED), which a GIS app
     // accepts as a valid fix. See COMMANDS.md -> IMU / Dead-reckoning (not used).
 
-    {"LOG " GNSS_CMD_PORT " GPGGA ONTIME 1", true, 1},
-    {"LOG " GNSS_CMD_PORT " GPGST ONTIME 1", true, 1},
-    {"LOG " GNSS_CMD_PORT " GPGSA ONTIME 1", true, 1},
-    {"LOG " GNSS_CMD_PORT " GPGSV ONTIME 1", true, 1},
-    {"LOG " GNSS_CMD_PORT " GPRMC ONTIME 1", true, 1},
-    {"LOG " GNSS_CMD_PORT " GPVTG ONTIME 1", true, 1},
-    {"LOG " GNSS_CMD_PORT " GPZDA ONTIME 1", true, 1},
+    {"LOG %s GPGGA ONTIME 1", true, 1},
+    {"LOG %s GPGST ONTIME 1", true, 1},
+    {"LOG %s GPGSA ONTIME 1", true, 1},
+    {"LOG %s GPGSV ONTIME 1", true, 1},
+    {"LOG %s GPRMC ONTIME 1", true, 1},
+    {"LOG %s GPVTG ONTIME 1", true, 1},
+    {"LOG %s GPZDA ONTIME 1", true, 1},
 
     {"LOG COMCONFIG", true, 1},  // verify BEFORE the port goes into diff mode
 
@@ -107,7 +110,7 @@ static const Cmd kCommands[] = {
     // (auto) and the receiver then emits no NMEA at all - the bridge comes up
     // and streams nothing. "AUTO NMEA" gives RxType 27 (RTCM auto-detect in)
     // with TxType 40 (NMEA out), which is what a rover needs.
-    {"INTERFACEMODE " GNSS_CMD_PORT " AUTO NMEA ON", false, 1},  // (V3.1 2.2.10)
+    {"INTERFACEMODE %s AUTO NMEA ON", false, 1},  // (V3.1 2.2.10)
 };
 
 static char resp[1024];  // LOG VERSION can exceed 512 bytes on some firmwares
@@ -154,11 +157,80 @@ static Reply sendCmd(HardwareSerial &ser, const char *cmd, uint32_t waitMs) {
   return REPLY_OK;
 }
 
-GnssInitStatus gnssInit(HardwareSerial &ser) {
+// One-shot probe for the boot dispatcher. The escape hatch has to come first:
+// a port left in RTCM auto-detect parses no ASCII at all. LOG VERSION is the
+// command that proves the UART is alive; a ComNav answers with a <VERSION
+// line and a GPSCARD record, which no other supported receiver emits.
+bool gnssProbeComNav(HardwareSerial &ser, uint32_t waitMs) {
+  while (ser.available()) ser.read();
+
+  const char *esc = "INTERFACEMODE COMPASS COMPASS ON\r\n";
+  ser.write((const uint8_t *)esc, strlen(esc));
+  ser.flush();
+  delay(150);
+  while (ser.available()) ser.read();
+
+  const char *q = "LOG VERSION\r\n";
+  ser.write((const uint8_t *)q, strlen(q));
+  ser.flush();
+
+  char buf[256];
+  size_t n = 0;
+  buf[0] = '\0';
+  const uint32_t deadline = millis() + waitMs;
+  while ((int32_t)(millis() - deadline) < 0) {
+    while (ser.available()) {
+      const int c = ser.read();
+      if (n < sizeof(buf) - 1) buf[n++] = (char)c;
+      buf[n] = '\0';
+      if (strstr(buf, "GPSCARD") || strstr(buf, "<VERSION")) {
+        while (ser.available()) ser.read();
+        return true;
+      }
+    }
+    delay(2);
+  }
+  return false;
+}
+
+static void formatCmd(char *out, size_t outLen, const char *fmt,
+                      const char *port) {
+  if (strstr(fmt, "%s")) snprintf(out, outLen, fmt, port);
+  else strlcpy(out, fmt, outLen);
+}
+
+GnssInitStatus gnssInitComNav(HardwareSerial &ser, const GnssSettings &cfg,
+                              uint32_t foundBaud) {
   GnssInitStatus st{};
   st.result = GNSS_INIT_OK;
+  st.proto = GNSS_PROTO_COMNAV;
 
-  DBG("\n[GNSS] K803 rover init on %s\n", GNSS_CMD_PORT);
+  const char *port = cfg.port[0] ? cfg.port : GNSS_CMD_PORT;
+  const uint32_t targetBaud = cfg.baud;
+  DBG("\n[GNSS] ComNav rover init on %s\n", port);
+
+  uint32_t current = foundBaud;
+  if (!current) {
+    // Called without the dispatcher's probe: scan the standard rates and use
+    // the escape hatch before asking for the version on each.
+    static const uint32_t kBauds[] = {GNSS_BAUD, 38400, 9600, 230400,
+                                      57600, 19200, 4800};
+    for (size_t i = 0; i < sizeof(kBauds) / sizeof(kBauds[0]) && !current; ++i) {
+      ser.updateBaudRate(kBauds[i]);
+      delay(50);
+      while (ser.available()) ser.read();
+      sendCmd(ser, "INTERFACEMODE COMPASS COMPASS ON", 300);
+      if (sendCmd(ser, "LOG VERSION", GNSS_CMD_WAIT_MS) != REPLY_NONE)
+        current = kBauds[i];
+    }
+  }
+  if (!current) {
+    st.result = GNSS_INIT_NO_REPLY;
+    st.noReply = 1;
+    DBG("[GNSS] NO REPLY - receiver not answering, init aborted\n");
+    return st;
+  }
+  DBG("[GNSS] receiver answered at %lu baud\n", (unsigned long)current);
 
   // A previous run left the port in RTCM auto-detect, where it ignores ASCII.
   // This is the escape hatch back to the command console, so it has to go first
@@ -175,8 +247,36 @@ GnssInitStatus gnssInit(HardwareSerial &ser) {
     return st;
   }
 
+  // Move the receiver to the configured baud when it answered at another rate.
+  // The command switches the port immediately, so the ESP32 follows and
+  // verifies the link; on silence it falls back to the rate that worked.
+  if (current != targetBaud) {
+    char cmd[64];
+    snprintf(cmd, sizeof(cmd), "COM %s %lu", port, (unsigned long)targetBaud);
+    sendCmd(ser, cmd, GNSS_CMD_WAIT_MS);
+    delay(300);
+    while (ser.available()) ser.read();
+    ser.updateBaudRate(targetBaud);
+    delay(150);
+    sendCmd(ser, "INTERFACEMODE COMPASS COMPASS ON", 500);
+    if (sendCmd(ser, "LOG VERSION", GNSS_CMD_WAIT_MS) != REPLY_NONE) {
+      DBG("[GNSS] UART moved to %lu baud\n", (unsigned long)targetBaud);
+      current = targetBaud;
+    } else {
+      ++st.rejected;
+      ser.updateBaudRate(current);
+      delay(50);
+      sendCmd(ser, "INTERFACEMODE COMPASS COMPASS ON", 500);
+      DBG("[GNSS] baud change to %lu failed, staying at %lu\n",
+          (unsigned long)targetBaud, (unsigned long)current);
+    }
+  }
+  st.baud = current;
+
   for (size_t i = 0; i < sizeof(kCommands) / sizeof(kCommands[0]); ++i) {
     const Cmd &cmd = kCommands[i];
+    char line[96];
+    formatCmd(line, sizeof(line), cmd.fmt, port);
 
     // Only silence is retried. A command answered "Invalid" proves the UART is
     // alive - the receiver parses ASCII but does not support this command, so
@@ -184,7 +284,7 @@ GnssInitStatus gnssInit(HardwareSerial &ser) {
     // expected to answer get exactly one attempt, silence being their norm.
     Reply r = REPLY_NONE;
     for (uint8_t sent = 0; sent < cmd.maxRetries; ++sent) {
-      r = sendCmd(ser, cmd.text, GNSS_CMD_WAIT_MS);
+      r = sendCmd(ser, line, GNSS_CMD_WAIT_MS);
       if (r != REPLY_NONE || !cmd.expectReply) break;
     }
 
@@ -212,18 +312,13 @@ GnssInitStatus gnssInit(HardwareSerial &ser) {
     st.result = GNSS_INIT_WARN;
     DBG("[GNSS] init done with %u REJECTED command(s)\n", st.rejected);
   } else {
-    DBG("[GNSS] init done - %s is in RTCM auto-detect mode\n", GNSS_CMD_PORT);
+    DBG("[GNSS] init done - %s is in RTCM auto-detect mode at %lu baud\n",
+        port, (unsigned long)st.baud);
   }
   if (st.noReply && st.result != GNSS_INIT_NO_REPLY)
     DBG("[GNSS] %u command(s) got no reply\n", st.noReply);
 
   return st;
-}
-
-#elif !GNSS_INIT_UBX && !GNSS_INIT_UM980 && !GNSS_INIT_UM982  // no init compiled in
-
-GnssInitStatus gnssInit(HardwareSerial &) {
-  return {GNSS_INIT_SKIPPED, 0, 0};
 }
 
 #endif  // GNSS_INIT_K803

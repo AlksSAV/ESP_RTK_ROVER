@@ -98,10 +98,9 @@ Identify the pins on **your** board before powering anything:
 
 ## Wiring — XIAO ESP32-C6
 
-Build env `xiao_esp32c6_ble` (K803) and `xiao_esp32c6_f9p` (u-blox) use the same wiring:
-`UART1`, `PIN_GNSS_RX=17`, `PIN_GNSS_TX=16`. So do `xiao_esp32c6_um980` and
-`xiao_esp32c6_um982` — a second antenna on a UM982 goes into the receiver's own RF connector,
-not into the ESP32.
+Every receiver — K803, u-blox F9P / X20P, Unicore UM980 or UM982 — uses the same wiring:
+`UART1`, `PIN_GNSS_RX=17`, `PIN_GNSS_TX=16`. A second antenna on a UM982 goes into the
+receiver's own RF connector, not into the ESP32.
 
 | K803 board | XIAO pad | GPIO | Note |
 |---|---|---|---|
@@ -218,10 +217,10 @@ What that means in practice:
 - **Longer baseline, better heading.** Heading accuracy scales with the distance between the
   antennas; a few centimetres of separation is not enough for a usable angle. Mount them as far
   apart as the frame allows.
-- **Set `GNSS_UM982_BASELINE_CM`** in `src/config.h` to the measured distance between the two
-  antenna **phase centres** once you know it, and reflash. It ships at `0`, which makes the
-  receiver measure the baseline itself — a wrong length is worse than none, because the engine
-  then trusts a number that is not true.
+- **Set the UM982 baseline** in the dashboard (**Receiver** card → UM982 baseline) to the
+  measured distance between the two antenna **phase centres** once you know it — no reflash
+  needed. It ships at `0`, which makes the receiver measure the baseline itself — a wrong
+  length is worse than none, because the engine then trusts a number that is not true.
 - **Both antennas need sky.** Heading needs a fix on both, and it is only as good as the
   corrections: `$GNHPR`'s quality field reads `rtk fixed` with a resolved baseline and `single`
   without corrections, where the angle is still reported but wanders.
@@ -543,7 +542,8 @@ python tools/scan_spectrum.py COM13              # interference only - it cannot
 Every script leaves the receiver in `COMPASSNAV` and none of them calls `SAVECONFIG` unless it
 says so, so a power cycle always restores the previous state.
 
-> **Port name, not port number.** `GNSS_CMD_PORT` in `src/config.h` is the receiver's own port
+> **Port name, not port number.** The receiver port (the **Receiver** card setting in the
+> dashboard, `GNSS_CMD_PORT` in `src/config.h` as its default) is the receiver's own port
 > label — `COM3` on this board, the port the ESP32 is wired to — and has nothing to do with the
 > Windows `COM13` you pass to these scripts.
 

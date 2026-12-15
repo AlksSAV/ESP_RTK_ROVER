@@ -100,12 +100,13 @@ and flags failures:
     ^^ REJECTED: SET APPSCENE Survey
 ```
 
-> `GNSS_CMD_PORT` in `src/config.h` is **the receiver's own port name**, i.e. the physical port
-> your ESP32 is wired to. It has nothing to do with a Windows COM port number. On this board the
-> ESP32 sits on the receiver's **COM3**, so that is the default; the tables below spell the name
-> out per command. Get it wrong and commands are still answered `OK!` - they just configure a
-> port nothing is listening to. The receiver names the port it answered from
-> (`OK! Command accepted! Port: COM3.`), which is how the mismatch shows up.
+> The receiver port (**Receiver** card in the dashboard, `GNSS_CMD_PORT` in `src/config.h` as its
+> default) is **the receiver's own port name**, i.e. the physical port your ESP32 is wired to. It
+> has nothing to do with a Windows COM port number. On this board the ESP32 sits on the receiver's
+> **COM3**, so that is the default; the tables below spell the name out per command. Get it wrong
+> and commands are still answered `OK!` - they just configure a port nothing is listening to. The
+> receiver names the port it answered from (`OK! Command accepted! Port: COM3.`), which is how the
+> mismatch shows up.
 
 ---
 
@@ -155,15 +156,15 @@ previous session or a firmware experiment did to it.
 | # | Command | Why | |
 |---|---|---|---|
 | 1 | `INTERFACEMODE COMPASS COMPASS ON` | Escape hatch. A previous run left the port in RTCM auto-detect, where ASCII is ignored; this pulls it back to the ComNav ASCII/binary protocol. On a cold receiver it is a harmless no-op. **Must be first.** | ✅ |
-| 2 | `LOG VERSION` | Proves the link works and records model, firmware build and authorization in the boot log. **Gate for the rest of the sequence:** no reply here means the UART is dead and the remaining 18 commands cannot land either, so `gnssInit()` aborts instead of spending ten seconds on timeouts. | ✅ |
+| 2 | `LOG VERSION` | Proves the link works and records model, firmware build and authorization in the boot log. **Gate for the rest of the sequence:** no reply here means the UART is dead and the remaining 18 commands cannot land either, so `gnssInitComNav()` aborts instead of spending ten seconds on timeouts. | ✅ |
 
 ### Main sequence
 
 | # | Command | Why | |
 |---|---|---|---|
-| 3 | `UNLOGALL COM3` | Stop everything the factory base-station config was streaming on the port the ESP32 is wired to. Written as `GNSS_CMD_PORT`, so it follows that define. | ✅ |
+| 3 | `UNLOGALL COM3` | Stop everything the factory base-station config was streaming on the port the ESP32 is wired to. Written with `%s`, so it follows the dashboard's Receiver port setting. | ✅ |
 | 4 | `UNLOGALL COM2` | Same for COM2 — a spare port on a bare OEM board, but a saved base config may still be streaming there. | ✅ |
-| 5 | `UNLOGALL COM3` | Sent unconditionally as well, for a board whose saved config names COM3 while `GNSS_CMD_PORT` points elsewhere. Harmless when it duplicates line 3. | ✅ |
+| 5 | `UNLOGALL COM3` | Sent unconditionally as well, for a board whose saved config names COM3 while the configured port points elsewhere. Harmless when it duplicates line 3. | ✅ |
 | 6 | `FIX NONE` | **Critical.** Clears the stored base-station coordinate. A base is `FIX POSITION`-ed to a surveyed point and will not compute a rover solution while that is set. | ✅ |
 | 7 | `SET APPSCENE Survey` | Select **rover survey** application scenario. Replaces `RTKDYNAMICS FOOT` (not in V3.1). See V3.1 §2.2.24, Table 2-5. | ✅ |
 | 8 | `UNLOCKOUTALL` | Re-enable every satellite/constellation the base config may have locked out. | ✅ |
@@ -202,8 +203,9 @@ previous session or a firmware experiment did to it.
 After the sequence the firmware drains the echo tail so the first bytes a phone receives are
 live NMEA, not a command transcript.
 
-> `LOG COM3 …` targets are written with the literal port name from `GNSS_CMD_PORT`. If your
-> ESP32 is wired to COM2, change that one define and the whole sequence follows.
+> `LOG COM3 …` targets are written with the run-time receiver port (`%s` in `kCommands[]`,
+> default `GNSS_CMD_PORT`). If your ESP32 is wired to COM2, change it in the dashboard's
+> **Receiver** card — no reflash.
 
 ---
 
@@ -240,9 +242,10 @@ COM COM1 115200
 
 > ⚠️ **Changing the baud rate will lock you out.** The receiver switches the moment the
 > command is acknowledged; your terminal (or the ESP32) is still on the old rate. If you
-> change it *and* save it, you must also change `GNSS_BAUD` in `src/config.h` and reflash,
-> or the boot sequence will fail on every subsequent power-up. 115200 is fast enough for
-> everything documented here — there is no reason to change it.
+> change it *and* save it, the firmware will not follow it on the next boot: it scans the
+> standard rates, finds the unit and moves it back to the baud stored in NVS — the **UART baud**
+> field of the dashboard's **Receiver** card, `GNSS_BAUD` in `src/config.h` as the default.
+> 115200 is fast enough for everything documented here — there is no reason to change it.
 
 ### Positioning mode
 
@@ -787,18 +790,18 @@ All of it lives in one array in [`src/gnss_init.cpp`](src/gnss_init.cpp):
 
 ```c
 struct Cmd {
-  const char *text;
+  const char *fmt;          // %s = receiver port
   bool expectReply;
   uint8_t maxRetries;
 };
 
 static const Cmd kCommands[] = {
-    {"UNLOGALL " GNSS_CMD_PORT, true, 2},
+    {"UNLOGALL %s", true, 2},
     ...
-    {"LOG " GNSS_CMD_PORT " GPGGA ONTIME 1", true, 1},
+    {"LOG %s GPGGA ONTIME 1", true, 1},
     ...
-    {"SAVECONFIG", true, 1},                                      // before the switch
-    {"INTERFACEMODE " GNSS_CMD_PORT " AUTO NMEA ON", false, 1},   // LAST
+    {"SAVECONFIG", true, 1},                           // before the switch
+    {"INTERFACEMODE %s AUTO NMEA ON", false, 1},       // LAST
 };
 ```
 
@@ -806,9 +809,9 @@ Each entry carries three fields:
 
 | Field | Meaning |
 |---|---|
-| `text` | The ASCII command string (concatenated with `GNSS_CMD_PORT` at compile time) |
+| `fmt` | The ASCII command string. `%s` is replaced at run time with the receiver port — the **Receiver** card setting in the dashboard, `GNSS_CMD_PORT` in `src/config.h` as its default. Commands without `%s` are sent verbatim |
 | `expectReply` | `true` — silence counts as a failure; `false` — silence is normal |
-| `maxRetries` | **Total attempts.** `1` = send once. `2` = resend once if the first attempt stayed silent — used on `UNLOGALL COM1` and `SET APPSCENE Survey`, where the receiver can be mid-log and miss a command. Never raise it above `255` and never set `0`: an entry with `0` would be skipped and silently counted as a no-reply |
+| `maxRetries` | **Total attempts.** `1` = send once. `2` = resend once if the first attempt stayed silent — used on `UNLOGALL <port>` and `SET APPSCENE Survey`, where the receiver can be mid-log and miss a command. Never raise it above `255` and never set `0`: an entry with `0` would be skipped and silently counted as a no-reply |
 
 Rules:
 
@@ -816,17 +819,20 @@ Rules:
    Anything after it is shouted into a port that is no longer listening. `SAVECONFIG` sits
    directly above it for exactly this reason.
 2. Add diagnostics before `LOG COMCONFIG`, not after.
-3. `GNSS_CMD_PORT` is a macro — use the concatenation form so one define changes every line.
+3. Use `%s` for the port rather than a literal — one run-time setting then changes every line,
+   and the port no longer needs a reflash.
 4. Watch the boot log for `REJECTED` after any change.
-5. Set `GNSS_INIT_K803 0` in `src/config.h` to skip the whole thing — for a receiver you
-   configured by hand, or a non-ComNav one (u-blox, Septentrio). The bridge still works; it
-   just stops touching the receiver's configuration.
+5. Set `GNSS_INIT_K803 0` in `src/config.h` to drop the ComNav protocol from a custom build —
+   for a receiver you configured by hand, or a board wired to something else. The universal
+   image probes and skips it anyway when nothing answers ComNav.
 
 Timing: the sequence costs `2 s + (n × GNSS_CMD_WAIT_MS)`. Lowering `GNSS_CMD_WAIT_MS` speeds
 up boot at the cost of possibly reading a reply too early — 600 ms is a comfortable margin,
 300 ms usually works, but `SAVECONFIG` alone takes ~400 ms to answer (flash write), so do not
 go below that. Commands that go silent are retried, which adds a few seconds per silenced
 command. Three silenced commands is treated as a dead link (`NO REPLY`), not a soft warning.
+The boot dispatcher adds one probe per protocol per baud before any of this
+(`GNSS_DETECT_PROBE_MS`, 300 ms).
 
 Before flashing, the whole table can be replayed against a receiver on the bench:
 `python tools/replay_boot.py COM13` sends the same commands in the same order and prints a
@@ -938,7 +944,9 @@ link is fine and only those commands are unsupported.
   unsupported. Once three commands stay silent, the init reports `NO REPLY` rather than `WARN`
   — everything after the point where the link went quiet was never configured, so the unit
   would stream NMEA and never produce an RTK fix.
-- **Don't save a baud change** unless you also change `GNSS_BAUD` and reflash.
+- **A saved baud change is not a lockout.** The boot scan finds the unit at whatever rate it
+  was left at and moves it back to the baud stored in NVS (dashboard **Receiver** card). Set that
+  field instead of editing `GNSS_BAUD` and reflashing.
 - **Talker IDs vary.** `$GPGGA` vs `$GNGGA` is normal, and neither breaks anything.
 - **Board revisions vary.** The boot sequence was replayed against this project's board
   (`S32352K803`, FW 7.4.6) and all commands then in `kCommands[]` were accepted. A different

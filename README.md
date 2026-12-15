@@ -97,56 +97,43 @@ Pinout, power, antenna and housing: **[HARDWARE.md](HARDWARE.md)**
 
 ### Supported receivers
 
-The firmware configures the attached receiver over its own protocol at boot, then bridges bytes.
-Pick the matching build environment:
+**One image configures any of them.** At boot the ESP32 scans the UART at the standard rates and
+probes every protocol on each one — a u-blox answers `MON-VER` with a valid UBX frame, a Unicore
+answers `VERSION` with its `#VERSION` banner, a ComNav answers `LOG VERSION` with its `<VERSION` /
+`GPSCARD` record. The first protocol that speaks is configured; the rest of the boot log says which
+one was found. No build flags, no laptop, no u-center.
 
-| Receiver | Boot protocol | Build env |
+| Receiver | Boot protocol | Detected by |
 |---|---|---|
-| **ComNav K803** | ComNav ASCII (`INTERFACEMODE`, `LOG`) | `xiao_esp32c6_ble` (default) |
-| **u-blox ZED-F9P / ZED-X20P** | UBX (`CFG-*` / `CFG-VALSET`) | `xiao_esp32c6_f9p` |
-| **Unicore UM980** | Unicore ASCII | `xiao_esp32c6_um980` |
-| **Unicore UM982** (two antennas) | Unicore ASCII + heading mode | `xiao_esp32c6_um982` |
+| **ComNav K803** | ComNav ASCII (`INTERFACEMODE`, `LOG`) | `<VERSION` / `GPSCARD` in the `LOG VERSION` answer |
+| **u-blox ZED-F9P / ZED-X20P** | UBX (`CFG-*` / `CFG-VALSET`) | a checksum-verified `MON-VER` frame |
+| **Unicore UM980** | Unicore ASCII | `#VERSION` banner |
+| **Unicore UM982** (two antennas) | Unicore ASCII + heading mode | `#VERSION` banner naming UM982 |
 
-**ComNav K803** — the default. The ESP32 drives it over ComNav ASCII: `INTERFACEMODE` puts the
-port into RTCM auto-detect, `LOG`/`UNLOG` set the NMEA output, `SAVECONFIG` persists it. Full
-command reference in [COMMANDS.md](COMMANDS.md).
+**ComNav K803** — the ESP32 drives it over ComNav ASCII: `INTERFACEMODE` puts the port into RTCM
+auto-detect, `LOG`/`UNLOG` set the NMEA output, `SAVECONFIG` persists it. Full command reference in
+[COMMANDS.md](COMMANDS.md).
 
-**u-blox ZED-F9P / ZED-X20P** — configured over UBX, no u-center, no laptop. One image covers both
-generations and the path is chosen at boot by probing: F9P (HPG 1.51) uses the classic
+**u-blox ZED-F9P / ZED-X20P** — configured over UBX, no u-center, no laptop. One path covers both
+generations and the choice is made at boot by probing: F9P (HPG 1.51) uses the classic
 `CFG-PRT/RATE/NAV5/MSG/TP5/TMODE3` messages; X20P (HPG 2.10) dropped them, so every setting goes
-through `CFG-VALSET` keys. The boot log prints which path was taken. It probes UART1 at
-115200/38400/9600, sets a 1 Hz rover with a carried-pole dynamic model, powers the active
-antenna, and clears any leftover base-station TMODE.
-
-```powershell
-pio run -e xiao_esp32c6_f9p -t upload
-```
+through `CFG-VALSET` keys. The boot log prints which path was taken. It sets a 1 Hz rover with a
+carried-pole dynamic model, powers the active antenna, and clears any leftover base-station TMODE.
 
 **Unicore UM980** — configured over the Unicore ASCII command set: `VERSION` finds the baud, the
-port moves to 115200, `UNLOG` clears the stream, `MODE ROVER` clears a base setting, and NMEA
-starts at 1 Hz. RTCM3 corrections need no setup — the receiver identifies the format on its own.
-
-```powershell
-pio run -e xiao_esp32c6_um980 -t upload
-```
-
-> ⚠️ **Check `GNSS_UM980_PORT` in `src/config.h` before flashing.** A UM980 has COM1, COM2 and
-> COM3, where COM3 is the module's own USB connector; every log command names the port, so a wrong
-> value means commands that are accepted but configure a port nothing listens to.
+port moves to the configured baud, `UNLOG` clears the stream, `MODE ROVER` clears a base setting,
+and NMEA starts at 1 Hz. RTCM3 corrections need no setup — the receiver identifies the format on
+its own.
 
 > ⚠️ **The UM980 sequence has not been run against a real unit yet.** The syntax is taken from the
 > Unicore N4 Reference Commands Manual (V2 EN R1.13) and from what a shipped UM980 was measured to
 > answer — the boot log is where to confirm it on hardware.
 
-**Unicore UM982** — the same Unicore ASCII sequence as the UM980, plus the two-antenna heading
-engine. `MODE HEADING2 FIXLENGTH` switches the receiver into heading mode, where it measures the
-baseline between **ANT1** (master) and **ANT2** (slave) and streams the angle as standard NMEA
-`$GNTHS` plus `$GNHPR` with pitch and roll. The dashboard grows an **Attitude** card as soon as
-those sentences arrive.
-
-```powershell
-pio run -e xiao_esp32c6_um982 -t upload
-```
+**Unicore UM982** — the same Unicore ASCII sequence, plus the two-antenna heading engine. The
+banner decides the model, so no separate build is needed: on a UM982 the firmware sends
+`MODE HEADING2 FIXLENGTH`, where the receiver measures the baseline between **ANT1** (master) and
+**ANT2** (slave) and streams the angle as standard NMEA `$GNTHS` plus `$GNHPR` with pitch and roll.
+The dashboard grows an **Attitude** card as soon as those sentences arrive.
 
 Heading is measured from **true north to the ANT1 → ANT2 baseline**, clockwise, so which antenna
 sits in front defines what "0°" means. Mount the pair the same way every time and note it down —
@@ -161,18 +148,31 @@ sits in front defines what "0°" means. Mount the pair the same way every time a
 > plus `MODE HEADING2 FIXLENGTH`, `GPTHS` and `GPHPR`, all quoted from the same manual; the boot
 > log prints the receiver's own `MODE` answer, which is where the heading mode gets confirmed.
 
+### Receiver settings live in NVS
+
+The protocol, the target baud, the receiver port and the UM982 baseline are stored in flash and
+edited from the dashboard (**Receiver** card at `http://192.168.4.1/`) — no reflash needed.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Protocol | `Auto-detect` | Force one protocol instead of probing, e.g. when a board is wired to a known receiver |
+| UART baud | `115200` | The rate the receiver is configured to. The boot scan still finds it at any other rate and moves it here |
+| Receiver port | family default | `COM3` for a ComNav, `COM1` for a Unicore. Every log command names it, so a wrong value means commands that are accepted but configure a port nothing listens to. Empty = the family default |
+| UM982 baseline (cm) | `0` | Measured distance between the two antenna phase centres. `0` lets the receiver measure it itself |
+
+Settings are applied on the next boot; the boot log prints what was detected and at which baud.
+
 ---
 
 ## Flash it
 
 ```powershell
-pio run -t upload    # default env = XIAO ESP32C6 + ComNav K803
+pio run -t upload    # XIAO ESP32C6, universal image (any supported receiver)
 pio device monitor   # console @ 115200
 ```
 
-For a u-blox or UM980 receiver, build the matching environment (`-e xiao_esp32c6_f9p` /
-`-e xiao_esp32c6_um980`) — see [Supported receivers](#supported-receivers). Details:
-**[FLASHING.md](FLASHING.md)**
+The same image works with a ComNav K803, a u-blox F9P / X20P and a Unicore UM980 / UM982 — see
+[Supported receivers](#supported-receivers). Details: **[FLASHING.md](FLASHING.md)**
 
 ---
 
@@ -188,23 +188,18 @@ In **SW Maps** (Android / iOS):
 6. **☰ → NTRIP Client** → your caster details → **Connect**
 7. Wait for `SINGLE` → `FLOAT` → **`RTK FIX`**
 
-<p align="center">
-  <img src="media/swmaps-rtk-float.png" width="270" alt="SW Maps on iPhone showing RTK FLOAT 31(23), correction age 1.0 s and the rover position on the map">
-</p>
-
-*SW Maps on iPhone: `RTK FLOAT 31(23)`, correction age 1.0 s, ΔH 1.10 m / ΔV 1.90 m.*
-
 Also works with **QField**, **Mergin Maps**, **Mapit GIS**.
 
 Corrections come from your phone, not the ESP32 — the phone already has the internet connection.
 Any NTRIP caster serving RTCM 3.x works.
 
+> **Or skip the phone entirely:** the rover has an [on-board NTRIP client](#on-board-ntrip-client)
+> that fetches corrections from a caster over Wi-Fi, so the phone is only needed for the GIS app.
+
 > Note: SW Maps **subtracts** the instrument height from the elevation it stores. Enter your pole
 > length and it records the ground point; leave it empty and it records the antenna.
 
----
-
-## Live dashboard
+### Live dashboard
 
 **[Open the dashboard →](web/rtk-monitor.html)**
 
@@ -219,21 +214,52 @@ Two ways to get data:
 > **iOS Safari limitation:** Web Bluetooth is not implemented in Safari (or any iOS browser,
 > because Apple requires all browsers to use WebKit). The Wi-Fi AP method works on iPhone.
 
-<p align="center">
-  <img src="media/dashboard-ios-safari.png" width="270" alt="The rover dashboard in Safari on iPhone over the Wi-Fi AP at 192.168.4.1, showing RTK FLOAT, 12 satellites, HDOP 1.04 and the decoded position">
-</p>
-
-*The same dashboard in Safari on iPhone over the Wi-Fi AP (`http://192.168.4.1/`): `RTK FLOAT`,
-12 sats, HDOP 1.04, correction age 1.0 s, base 0004, position decoded live.*
-
 One self-contained HTML file. Decodes the stream live: fix quality, position, σ values, DOPs,
 correction age, and a raw NMEA log with checksum errors highlighted. On a dual-antenna receiver
 (UM982) it also grows an **Attitude** card — heading, pitch and roll from `$GNTHS` / `$GNHPR`.
-If the receiver is asked for
-`LOG COM3 BESTPOSA ONTIME 1` (`COM3` being the port the ESP32 sits on, `GNSS_CMD_PORT`), the
-dashboard also shows the engine's own verdict — Pos type
-(`SINGLE` / `PSRDIFF` / `NARROW_FLOAT` / `NARROW_INT`) and σ straight from the RTK engine. Nothing
-is uploaded anywhere — your position stays in your browser.
+If the receiver is asked for `LOG COM3 BESTPOSA ONTIME 1` (`COM3` being the receiver port the
+ESP32 sits on — the **Receiver** card setting), the dashboard also shows the engine's own verdict —
+Pos type (`SINGLE` / `PSRDIFF` / `NARROW_FLOAT` / `NARROW_INT`) and σ straight from the RTK engine.
+Served by the rover itself it also carries the two settings cards — **Receiver** (protocol, baud,
+port, UM982 baseline) and **NTRIP**. Nothing is uploaded anywhere — your position stays in your
+browser.
+
+<p align="center">
+  <img src="media/swmaps-rtk-float.png" width="270" alt="SW Maps on iPhone showing RTK FLOAT 31(23), correction age 1.0 s and the rover position on the map">
+  &nbsp;&nbsp;&nbsp;
+  <img src="media/dashboard-ios-safari.png" width="270" alt="The rover dashboard in Safari on iPhone over the Wi-Fi AP at 192.168.4.1, showing RTK FLOAT, 12 satellites, HDOP 1.04 and the decoded position">
+</p>
+
+*SW Maps on iPhone: `RTK FLOAT 31(23)`, correction age 1.0 s, ΔH 1.10 m / ΔV 1.90 m. &nbsp;·&nbsp;
+The dashboard in Safari over the Wi-Fi AP (`http://192.168.4.1/`): `RTK FLOAT`, 12 sats,
+HDOP 1.04, correction age 1.0 s, base 0004, position decoded live.*
+
+---
+
+## On-board NTRIP client
+
+The rover can fetch RTCM3 corrections from an NTRIP caster **by itself** — no phone needed for the
+correction path. When enabled, the ESP32 connects to a Wi-Fi network with internet access (phone
+hotspot, router, 4G modem), pulls the RTCM3 stream from the caster and feeds the receiver directly.
+
+The phone is still useful for GIS software and for watching the dashboard, but the rover no longer
+depends on it for RTK.
+
+### Setup
+
+1. Connect to the rover's Wi-Fi AP (`ESP32-RTK`) and open the dashboard (`http://192.168.4.1/`).
+2. In the **NTRIP** card:
+   - **Wi-Fi SSID / Password** — the network the rover should join (the one with internet).
+   - **Host / Port / Mountpoint** — your NTRIP caster (e.g. ` caster.rtkservices.com`, `2101`, `AIO9`).
+   - **Username / Password** — caster credentials, if required.
+   - **GGA interval** — how often the rover uploads its position to the caster (seconds).
+     `0` disables GGA upload. VRS mountpoints need it; plain RTCM casters usually do not.
+3. Press **Save**. The rover reconnects to the new Wi-Fi and the NTRIP client restarts.
+
+The client reconnects automatically if the caster drops the connection.
+
+> ⚠️ **The rover now needs a Wi-Fi network with internet access.** Without it, the NTRIP client
+> stays in `wifi down` state and no corrections arrive — the same as before this feature existed.
 
 ---
 
@@ -245,11 +271,13 @@ is uploaded anywhere — your position stays in your browser.
 | **[COMMANDS.md](COMMANDS.md)** | The ComNav K803 command set — base → rover, NMEA rates, recovery |
 | **[FLASHING.md](FLASHING.md)** | PlatformIO, esptool, first boot log, troubleshooting |
 
-Firmware layout: `src/main.cpp` moves bytes, `src/gnss_init.cpp` configures the K803,
-`src/gnss_init_ubx.cpp` configures a u-blox F9P or X20P, `src/gnss_init_um980.cpp` a Unicore
-UM980 or a UM982 in dual-antenna heading mode, `src/gnss_fix.cpp` parses GGA and
-drives the LED, `src/link_ble.cpp` implements the BLE transport and
-`src/link_wifi.cpp` the Wi-Fi AP / WebSocket.
+Firmware layout: `src/main.cpp` moves bytes, `src/gnss_detect.cpp` identifies the receiver at
+boot and dispatches to the right initializer, `src/gnss_settings.cpp` holds the NVS settings,
+`src/gnss_init.cpp` configures the K803, `src/gnss_init_ubx.cpp` configures a u-blox F9P or X20P,
+`src/gnss_init_um980.cpp` a Unicore UM980 or a UM982 in dual-antenna heading mode,
+`src/gnss_fix.cpp` parses GGA and drives the LED, `src/link_ble.cpp` implements the BLE transport,
+`src/link_wifi.cpp` the Wi-Fi AP / WebSocket and the settings API, and `src/ntrip_client.cpp` the
+on-board NTRIP client that fetches corrections from a caster over Wi-Fi STA.
 
 ---
 

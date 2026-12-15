@@ -12,3 +12,6 @@ __pycache__/
 
 # Local build logs
 build.log
+
+# Local dashboard preview
+.preview/

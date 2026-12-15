@@ -106,6 +106,22 @@
   }
   .card > h2 .spacer { min-width: 8px; }
 
+  /* ---- NTRIP settings form ---- */
+  .form-row { display: flex; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+  .form-row label {
+    display: flex; flex-direction: column; gap: 4px; flex: 1 1 140px;
+    font-size: 11px; color: var(--ink-faint); text-transform: uppercase;
+    letter-spacing: .07em;
+  }
+  .form-row input[type=text], .form-row input[type=password],
+  .form-row input[type=number], .form-row select {
+    font: inherit; padding: 6px 10px; border-radius: 6px;
+    border: 1px solid var(--line); background: var(--panel-2); color: var(--ink);
+  }
+  .form-row input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .form-check { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; }
+  .form-status { font-size: 12px; color: var(--ink-dim); margin-top: 8px; }
+
   .coords { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-start; }
   .coord .label { font-size: 11px; color: var(--ink-faint); text-transform: uppercase; letter-spacing: .07em; }
   .coord .val {
@@ -268,6 +284,63 @@
       <div class="cell"><div class="k">Roll</div><div class="v" id="roll">–</div></div>
       <div class="cell"><div class="k">Heading fix</div><div class="v" id="hdgMode">–</div></div>
     </div>
+  </div>
+
+  <div class="card" id="ntripCard" hidden>
+    <h2>NTRIP <span class="spacer"></span>
+      <span style="font-weight:400;text-transform:none;letter-spacing:0">on-board corrections</span>
+    </h2>
+    <div class="form-check">
+      <input type="checkbox" id="ntripEnabled">
+      <label for="ntripEnabled">Enable NTRIP client</label>
+    </div>
+    <div class="form-row">
+      <label>Host<input type="text" id="ntripHost" placeholder="caster.example.com"></label>
+      <label>Port<input type="number" id="ntripPort" value="2101"></label>
+    </div>
+    <div class="form-row">
+      <label>Mountpoint<input type="text" id="ntripMount" placeholder="RTCM3"></label>
+    </div>
+    <div class="form-row">
+      <label>Username<input type="text" id="ntripUser"></label>
+      <label>Password<input type="password" id="ntripPass"></label>
+    </div>
+    <div class="form-row">
+      <label>GGA interval (s)<input type="number" id="ntripGgaInt" value="10" min="0"></label>
+    </div>
+    <div class="form-row">
+      <label>Wi-Fi SSID<input type="text" id="wifiSsid"></label>
+      <label>Wi-Fi Password<input type="password" id="wifiPass"></label>
+    </div>
+    <div class="form-row">
+      <button class="primary" id="btnSaveNtrip">Save</button>
+    </div>
+    <div class="form-status" id="ntripStatus">–</div>
+  </div>
+
+  <div class="card" id="receiverCard" hidden>
+    <h2>Receiver <span class="spacer"></span>
+      <span style="font-weight:400;text-transform:none;letter-spacing:0">stored in NVS · applied at boot</span>
+    </h2>
+    <div class="form-row">
+      <label>Protocol
+        <select id="gnssProto">
+          <option value="0">Auto-detect</option>
+          <option value="1">ComNav (K803)</option>
+          <option value="2">u-blox (F9P / X20P)</option>
+          <option value="3">Unicore (UM980 / UM982)</option>
+        </select>
+      </label>
+      <label>UART baud<input type="number" id="gnssBaud" value="115200" min="1200" max="921600" step="1"></label>
+    </div>
+    <div class="form-row">
+      <label>Receiver port<input type="text" id="gnssPort" placeholder="auto (COM3 / COM1)"></label>
+      <label>UM982 baseline (cm)<input type="number" id="gnssBaseline" value="0" min="0" max="65535"></label>
+    </div>
+    <div class="form-row">
+      <button class="primary" id="btnSaveGnss">Save</button>
+    </div>
+    <div class="form-status" id="gnssStatus">–</div>
   </div>
 
   <div class="card">
@@ -907,12 +980,90 @@ setInterval(render, 200);
 setInterval(() => { S.rate = S.rateBytes; S.rateBytes = 0; }, 1000);
 
 // --------------------------------------------------------------------------
+// NTRIP settings - only available when the page is served by the rover
+// --------------------------------------------------------------------------
+async function loadNtripSettings() {
+  try {
+    const r = await fetch('/api/settings');
+    if (!r.ok) return;
+    const s = await r.json();
+    $('ntripEnabled').checked = s.enabled;
+    $('ntripHost').value = s.host;
+    $('ntripPort').value = s.port;
+    $('ntripMount').value = s.mountpoint;
+    $('ntripUser').value = s.username;
+    $('ntripPass').value = s.password;
+    $('ntripGgaInt').value = s.ggaInterval;
+    $('wifiSsid').value = s.staSsid;
+    $('wifiPass').value = s.staPass;
+    $('ntripStatus').textContent =
+      `Wi-Fi: ${s.wifiConnected ? s.staIp : 'not connected'} · NTRIP: ${s.ntripStatus}`;
+  } catch (e) {}
+}
+
+$('btnSaveNtrip').addEventListener('click', async () => {
+  const body = new URLSearchParams({
+    enabled: $('ntripEnabled').checked ? '1' : '0',
+    host: $('ntripHost').value,
+    port: $('ntripPort').value,
+    mountpoint: $('ntripMount').value,
+    username: $('ntripUser').value,
+    password: $('ntripPass').value,
+    ggaInterval: $('ntripGgaInt').value,
+    staSsid: $('wifiSsid').value,
+    staPass: $('wifiPass').value,
+  });
+  try {
+    await fetch('/api/settings', { method: 'POST', body });
+    $('ntripStatus').textContent = 'Saved';
+    setTimeout(loadNtripSettings, 1500);
+  } catch (e) {
+    $('ntripStatus').textContent = 'Save failed';
+  }
+});
+
+// --------------------------------------------------------------------------
+// Receiver settings - stored in NVS, applied on the next boot
+// --------------------------------------------------------------------------
+async function loadGnssSettings() {
+  try {
+    const r = await fetch('/api/gnss');
+    if (!r.ok) return;
+    const s = await r.json();
+    $('gnssProto').value = String(s.proto);
+    $('gnssBaud').value = s.baud;
+    $('gnssPort').value = s.port || '';
+    $('gnssBaseline').value = s.baselineCm;
+    $('gnssStatus').textContent = 'Stored settings are applied at boot';
+  } catch (e) {}
+}
+
+$('btnSaveGnss').addEventListener('click', async () => {
+  const body = new URLSearchParams({
+    proto: $('gnssProto').value,
+    baud: $('gnssBaud').value,
+    port: $('gnssPort').value,
+    baselineCm: $('gnssBaseline').value,
+  });
+  try {
+    await fetch('/api/gnss', { method: 'POST', body });
+    $('gnssStatus').textContent = 'Saved — reboot the rover to apply';
+  } catch (e) {
+    $('gnssStatus').textContent = 'Save failed';
+  }
+});
+
+// --------------------------------------------------------------------------
 // Auto-detect: if served by the rover itself, use WebSocket.
 // --------------------------------------------------------------------------
 const onRoverWifi = location.hostname.startsWith('192.168.4.');
 
 if (onRoverWifi) {
   $('unsupported').hidden = true;
+  $('ntripCard').hidden = false;
+  $('receiverCard').hidden = false;
+  loadNtripSettings();
+  loadGnssSettings();
   connectWs();
 } else if (!navigator.bluetooth) {
   $('unsupported').hidden = false;

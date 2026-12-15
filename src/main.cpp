@@ -16,11 +16,17 @@
 #include "gnss_fix.h"
 #include "gnss_init.h"
 #include "status_led.h"
+#if USE_NTRIP
+#include "ntrip_client.h"
+#endif
 #if USE_NMEA_SIM
 #include "nmea_sim.h"
 #endif
 
 static HardwareSerial GnssSerial(GNSS_UART_NUM);
+
+// Write RTCM3 directly to the GNSS UART - used by the NTRIP client.
+void gnssUartWrite(const uint8_t *data, size_t len) { GnssSerial.write(data, len); }
 
 static uint32_t bytesToPhone = 0;
 static uint32_t bytesToGnss = 0;
@@ -386,6 +392,11 @@ void setup() {
 
   bridgeBegin();
 
+#if USE_NTRIP
+  // Start the NTRIP client after the bridge is up - it needs Wi-Fi STA.
+  ntripBegin();
+#endif
+
   // Subscribe loopTask to TWDT after init completes (init blocks ~13 s and
   // would trip the watchdog).  Must happen before the loop starts.
   watchdogInit();
@@ -397,7 +408,11 @@ void setup() {
       "UART1");
 #endif
 #if !USE_NMEA_SIM
-  DBG(" - UART%d @ %d (RX=GPIO%d, TX=GPIO%d)", GNSS_UART_NUM, GNSS_BAUD,
+  // The receiver reports the baud it was left at; GNSS_BAUD is the fallback
+  // when init was skipped (simulator, or every protocol compiled out).
+  DBG(" - UART%d @ %lu (RX=GPIO%d, TX=GPIO%d)", GNSS_UART_NUM,
+      gnssStatus.baud ? (unsigned long)gnssStatus.baud
+                      : (unsigned long)GNSS_BAUD,
       PIN_GNSS_RX, PIN_GNSS_TX);
 #endif
   if (gnssStatus.result == GNSS_INIT_WARN)
@@ -425,6 +440,11 @@ void loop() {
   // Pump the HTTP / WebSocket state machines. Cheap with no clients and
   // never blocking - handleClient() yields rather than waiting.
   bridgeFeed();
+
+#if USE_NTRIP
+  ntripFeed();
+  if (const char *gga = gnssLastGga()) ntripFeedGga(gga);
+#endif
 
   ledTask();
 #if DEBUG_USB

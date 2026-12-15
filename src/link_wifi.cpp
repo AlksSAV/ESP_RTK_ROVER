@@ -7,9 +7,11 @@
 //                   opens http://192.168.4.1/ and gets the same monitor the
 //                   PC uses over Web Bluetooth.
 //   WS   (port 81)  binary frames: NMEA out, RTCM/commands in.
+//   HTTP /api/settings  GET returns NTRIP/Wi-Fi settings as JSON,
+//                       POST saves form-urlencoded settings to NVS.
 //
-// The page is the same rtk-monitor.html from web/, embedded at build time
-// (see tools/embed_html.py) so the rover works with no other infrastructure.
+// When NTRIP is enabled, the ESP32 also connects to an external Wi-Fi network
+// (STA mode, parallel to the AP) to reach the caster.
 
 #include <Arduino.h>
 #include <freertos/stream_buffer.h>
@@ -23,6 +25,10 @@
 #include <WebSocketsServer.h>
 
 #include "web_dashboard.h"  // RTK_DASHBOARD[] PROGMEM - generated from web/rtk-monitor.html
+#include "gnss_settings.h"
+#if USE_NTRIP
+#include "ntrip_client.h"
+#endif
 
 #if DEBUG_USB
 #define DBG(...) Serial.printf(__VA_ARGS__)
@@ -67,13 +73,147 @@ static void onWsEvent(uint8_t num, WStype_t type, uint8_t *payload, size_t len) 
   }
 }
 
+// Escape a string for JSON output (quotes and backslashes only).
+static String jsonEscape(const char *s) {
+  String out;
+  for (const char *p = s; *p; ++p) {
+    if (*p == '"' || *p == '\\') out += '\\';
+    out += *p;
+  }
+  return out;
+}
+
+// Receiver settings: protocol, target baud, receiver port, UM982 baseline.
+// Stored in NVS and applied on the next boot.
+static void handleGetGnss() {
+  GnssSettings s;
+  gnssLoadSettings(&s);
+
+  String json = "{";
+  json += "\"proto\":" + String((unsigned)s.proto) + ",";
+  json += "\"baud\":" + String((unsigned long)s.baud) + ",";
+  json += "\"port\":\"" + jsonEscape(s.port) + "\",";
+  json += "\"baselineCm\":" + String(s.baselineCm);
+  json += "}";
+  httpServer.send(200, "application/json", json);
+}
+
+static void handlePostGnss() {
+  GnssSettings s;
+  gnssLoadSettings(&s);
+
+  if (httpServer.hasArg("proto")) {
+    const long proto = httpServer.arg("proto").toInt();
+    s.proto = (proto >= GNSS_PROTO_AUTO && proto <= GNSS_PROTO_UNICORE)
+                  ? (uint8_t)proto
+                  : GNSS_PROTO_AUTO;
+  }
+  if (httpServer.hasArg("baud")) {
+    const long baud = httpServer.arg("baud").toInt();
+    if (baud >= 1200 && baud <= 921600) s.baud = (uint32_t)baud;
+  }
+  if (httpServer.hasArg("port")) {
+    String port = httpServer.arg("port");
+    port.trim();
+    strlcpy(s.port, port.c_str(), sizeof(s.port));
+  }
+  if (httpServer.hasArg("baselineCm")) {
+    const long base = httpServer.arg("baselineCm").toInt();
+    if (base >= 0 && base <= 65535) s.baselineCm = (uint16_t)base;
+  }
+
+  gnssSaveSettings(&s);
+  DBG("[GNSS] settings saved: proto=%u baud=%lu port=%s base=%u\n",
+      (unsigned)s.proto, (unsigned long)s.baud,
+      s.port[0] ? s.port : "default", (unsigned)s.baselineCm);
+  httpServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+#if USE_NTRIP
+static void handleGetSettings() {
+  NtripSettings s;
+  ntripLoadSettings(&s);
+  char staSsid[32], staPass[64];
+  ntripLoadWifiSta(staSsid, sizeof(staSsid), staPass, sizeof(staPass));
+
+  String json = "{";
+  json += "\"enabled\":" + String(s.enabled ? "true" : "false") + ",";
+  json += "\"host\":\"" + jsonEscape(s.host) + "\",";
+  json += "\"port\":" + String(s.port) + ",";
+  json += "\"mountpoint\":\"" + jsonEscape(s.mountpoint) + "\",";
+  json += "\"username\":\"" + jsonEscape(s.username) + "\",";
+  json += "\"password\":\"" + jsonEscape(s.password) + "\",";
+  json += "\"ggaInterval\":" + String(s.ggaInterval) + ",";
+  json += "\"staSsid\":\"" + jsonEscape(staSsid) + "\",";
+  json += "\"staPass\":\"" + jsonEscape(staPass) + "\",";
+  json += "\"wifiConnected\":" + String(WiFi.status() == WL_CONNECTED ? "true" : "false") + ",";
+  json += "\"staIp\":\"" + WiFi.localIP().toString() + "\",";
+  json += "\"ntripStatus\":\"" + String(ntripStatus()) + "\"";
+  json += "}";
+
+  httpServer.send(200, "application/json", json);
+}
+
+static void handlePostSettings() {
+  NtripSettings s;
+  s.enabled = httpServer.hasArg("enabled") && httpServer.arg("enabled") == "1";
+  s.port = (uint16_t)httpServer.arg("port").toInt();
+  if (s.port == 0) s.port = 2101;
+  s.ggaInterval = (uint16_t)httpServer.arg("ggaInterval").toInt();
+
+  strlcpy(s.host, httpServer.arg("host").c_str(), sizeof(s.host));
+  strlcpy(s.mountpoint, httpServer.arg("mountpoint").c_str(), sizeof(s.mountpoint));
+  strlcpy(s.username, httpServer.arg("username").c_str(), sizeof(s.username));
+  strlcpy(s.password, httpServer.arg("password").c_str(), sizeof(s.password));
+
+  ntripSaveSettings(&s);
+
+  // Wi-Fi STA settings.
+  String ssid = httpServer.arg("staSsid");
+  String pass = httpServer.arg("staPass");
+  ntripSaveWifiSta(ssid.c_str(), pass.c_str());
+
+  // Reconnect STA if credentials changed.
+  if (ssid.length() > 0) {
+    WiFi.disconnect();
+    WiFi.begin(ssid.c_str(), pass.c_str());
+    DBG("[WiFi] STA connecting to %s\n", ssid.c_str());
+  } else {
+    WiFi.disconnect();
+  }
+
+  httpServer.send(200, "application/json", "{\"ok\":true}");
+}
+#endif
+
 void linkWiFiBegin() {
   wsDownlink = xStreamBufferCreate(BLE_DOWNLINK_BUF, 1);
 
+#if USE_NTRIP
+  WiFi.mode(WIFI_AP_STA);
+#else
   WiFi.mode(WIFI_AP);
+#endif
   WiFi.softAP(WIFI_AP_SSID, WIFI_AP_PASS);
   DBG("[WiFi] AP \"%s\" at %s\n", WIFI_AP_SSID,
       WiFi.softAPIP().toString().c_str());
+
+#if USE_NTRIP
+  // Connect to an external Wi-Fi network for NTRIP if configured.
+  char staSsid[32], staPass[64];
+  ntripLoadWifiSta(staSsid, sizeof(staSsid), staPass, sizeof(staPass));
+  if (staSsid[0] != '\0') {
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(staSsid, staPass);
+    DBG("[WiFi] STA connecting to \"%s\"\n", staSsid);
+  }
+
+  httpServer.on("/api/settings", HTTP_GET, handleGetSettings);
+  httpServer.on("/api/settings", HTTP_POST, handlePostSettings);
+#endif
+
+  httpServer.on("/api/gnss", HTTP_GET, handleGetGnss);
+  httpServer.on("/api/gnss", HTTP_POST, handlePostGnss);
 
   // send_P streams from flash in chunks - the page never lands in RAM.
   httpServer.on("/", []() {

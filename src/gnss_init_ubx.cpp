@@ -14,7 +14,7 @@
 //
 // What the sequence does, on either generation:
 //   * finds the receiver's current baud,
-//   * moves UART1 to GNSS_BAUD: UBX + RTCM3 in, UBX + NMEA out,
+//   * moves UART1 to the configured baud: UBX + RTCM3 in, UBX + NMEA out,
 //   * 1 Hz navigation rate, dynamic model for a carried pole,
 //   * NMEA GGA/GSA/GSV/GST/RMC/VTG/ZDA at 1 Hz, GLL off,
 //   * 1 PPS on the time pulse output (USE_PPS),
@@ -620,10 +620,19 @@ bool legacyCfgSupported(HardwareSerial &ser) {
 
 }  // namespace
 
-GnssInitStatus gnssInit(HardwareSerial &ser) {
+// One-shot probe for the boot dispatcher: a valid, checksum-verified MON-VER
+// answer at the baud currently set on the UART means a u-blox receiver.
+bool gnssProbeUbx(HardwareSerial &ser, uint32_t waitMs) {
+  return ubxPing(ser, waitMs, false).answered;
+}
+
+GnssInitStatus gnssInitUbx(HardwareSerial &ser, const GnssSettings &cfg,
+                           uint32_t foundBaud) {
   GnssInitStatus st{};
   st.result = GNSS_INIT_OK;
+  st.proto = GNSS_PROTO_UBX;
 
+  const uint32_t targetBaud = cfg.baud;
   DBG("\n[GNSS] u-blox rover init (UBX)\n");
 
   // ---- 1. find the receiver -------------------------------------------------
@@ -634,42 +643,49 @@ GnssInitStatus gnssInit(HardwareSerial &ser) {
   //
   // The scan is repeated: the receiver boots its own firmware in a second or
   // two, and a single pass started too early finds a silent line and gives up
-  // on a perfectly healthy unit.
-  const uint32_t kRates[] = {GNSS_BAUD, 38400, 9600,  230400,
-                             57600,     19200, 4800};
-  uint32_t found = 0;
-  for (uint8_t pass = 0; pass < 2 && !found; ++pass) {
-    if (pass) delay(1200);  // let a receiver that is still booting come up
-    for (size_t i = 0; i < sizeof(kRates) / sizeof(kRates[0]); ++i) {
-      ser.updateBaudRate(kRates[i]);
-      delay(50);
-      while (ser.available()) ser.read();
-      // Three polls per rate: one lost frame must not condemn a rate.
-      PingResult best{};
-      uint8_t hits = 0;
-      for (uint8_t t = 0; t < 3; ++t) {
-        const PingResult one = ubxPing(ser, GNSS_UBX_PROBE_MS, false);
-        if (one.answered) {
-          best = one;
-          ++hits;
-        } else if (t == 0 && !best.bytes) {
-          best = one;  // keep first result for logging
+  // on a perfectly healthy unit. When the dispatcher already found the baud,
+  // that probe is reused.
+  uint32_t found = foundBaud;
+  if (found) {
+    ser.updateBaudRate(found);
+    delay(50);
+    while (ser.available()) ser.read();
+  } else {
+    const uint32_t kRates[] = {targetBaud, 38400, 9600,  230400,
+                               57600,     19200, 4800};
+    for (uint8_t pass = 0; pass < 2 && !found; ++pass) {
+      if (pass) delay(1200);  // let a receiver that is still booting come up
+      for (size_t i = 0; i < sizeof(kRates) / sizeof(kRates[0]); ++i) {
+        ser.updateBaudRate(kRates[i]);
+        delay(50);
+        while (ser.available()) ser.read();
+        // Three polls per rate: one lost frame must not condemn a rate.
+        PingResult best{};
+        uint8_t hits = 0;
+        for (uint8_t t = 0; t < 3; ++t) {
+          const PingResult one = ubxPing(ser, GNSS_UBX_PROBE_MS, false);
+          if (one.answered) {
+            best = one;
+            ++hits;
+          } else if (t == 0 && !best.bytes) {
+            best = one;  // keep first result for logging
+          }
         }
-      }
-      if (hits) {
-        found = kRates[i];
-        break;
-      }
-      if (pass == 0 && best.bytes) {
-        char text[sizeof(best.head) + 1];
-        size_t n = 0;
-        for (uint8_t k = 0; k < best.headLen; ++k) {
-          const uint8_t b = best.head[k];
-          text[n++] = (b >= 0x20 && b < 0x7F) ? (char)b : '.';
+        if (hits) {
+          found = kRates[i];
+          break;
         }
-        text[n] = '\0';
-        DBG("[GNSS] %6lu baud: %u byte(s) \"%s\"\n", (unsigned long)kRates[i],
-            (unsigned)best.bytes, text);
+        if (pass == 0 && best.bytes) {
+          char text[sizeof(best.head) + 1];
+          size_t n = 0;
+          for (uint8_t k = 0; k < best.headLen; ++k) {
+            const uint8_t b = best.head[k];
+            text[n++] = (b >= 0x20 && b < 0x7F) ? (char)b : '.';
+          }
+          text[n] = '\0';
+          DBG("[GNSS] %6lu baud: %u byte(s) \"%s\"\n", (unsigned long)kRates[i],
+              (unsigned)best.bytes, text);
+        }
       }
     }
   }
@@ -693,14 +709,15 @@ GnssInitStatus gnssInit(HardwareSerial &ser) {
   while (ser.available()) ser.read();
 
   if (legacy) {
-    // ---- 3. move to GNSS_BAUD and set the protocol masks -------------------
+    // ---- 3. move to the configured baud and set the protocol masks ---------
     // Always sent, even when the baud already matches: a unit touched by
     // u-center can sit at 115200 with the wrong protocol mask (this one had
     // RTCM2 in and NMEA out switched off), and the mask is what makes NMEA
     // reach the phone.
-    if (setBaud(ser, GNSS_BAUD)) {
+    if (setBaud(ser, targetBaud)) {
+      found = targetBaud;
       DBG("[GNSS] UART1 at %lu baud: UBX+RTCM3 in, UBX+NMEA out\n",
-          (unsigned long)GNSS_BAUD);
+          (unsigned long)targetBaud);
     } else {
       ++st.rejected;
       DBG("[GNSS] UART1 could not be configured, staying at %lu\n",
@@ -741,9 +758,10 @@ GnssInitStatus gnssInit(HardwareSerial &ser) {
     if (!saveConfig(ser)) ++st.rejected;
   } else {
     // ---- 3. same configuration, expressed as CFG-VALSET keys --------------
-    if (setBaudValset(ser, GNSS_BAUD)) {
+    if (setBaudValset(ser, targetBaud)) {
+      found = targetBaud;
       DBG("[GNSS] UART1 at %lu baud: UBX+RTCM3 in, UBX+NMEA out\n",
-          (unsigned long)GNSS_BAUD);
+          (unsigned long)targetBaud);
     } else {
       ++st.rejected;
       DBG("[GNSS] UART1 could not be configured, staying at %lu\n",
@@ -769,12 +787,13 @@ GnssInitStatus gnssInit(HardwareSerial &ser) {
 
   while (ser.available()) ser.read();  // drop the echo tail before bridging
 
+  st.baud = found;
   if (st.rejected) {
     st.result = GNSS_INIT_WARN;
     DBG("[GNSS] init done with %u rejected message(s)\n", st.rejected);
   } else {
     DBG("[GNSS] init done - u-blox is a 1 Hz RTK rover at %lu baud\n",
-        (unsigned long)GNSS_BAUD);
+        (unsigned long)st.baud);
   }
 
   return st;

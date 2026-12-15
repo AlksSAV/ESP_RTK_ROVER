@@ -21,33 +21,34 @@
 #define PIN_GNSS_TX 16  // ESP32 out -> GNSS RX  (RTCM corrections)
 #endif
 
+// Default UART baud, used until the dashboard stores another one in NVS.
+// The boot probe scans the standard rates, so the receiver does not have to
+// start at this speed.
 #define GNSS_BAUD 115200
 
 // Tie GNSS GND to the board GND. The receiver draws 150-300 mA during
 // acquisition; feed it from VBUS, not from a 3V3 regulator.
 
 // ---------------------------------------------------------------------------
-// Receiver init - ComNav K803 as an RTK rover
+// Receiver init - universal build
 // ---------------------------------------------------------------------------
-// Runs once in setup(), before the bridge starts, and replaces the PC-side
-// Python setup script. Safe to repeat every boot: it first pulls the port back
-// out of RTCM auto-detect, where the receiver ignores ASCII commands.
+// One image configures any of the supported receivers. At boot the dispatcher
+// probes the UART at the standard rates and picks the protocol that answers:
+// ComNav K803 ASCII, u-blox UBX (F9P / X20P) or Unicore ASCII (UM980 / UM982).
+// The protocol, target baud, receiver port and UM982 baseline are stored in
+// NVS and edited from the dashboard; the defines below are only the defaults
+// used on a fresh board or with an erased NVS.
 //
-// Set to 0 for a receiver that is already configured, or one that does not
-// speak the ComNav/NovAtel command set (u-blox, Septentrio, ...).
+// Each flag can still be set to 0 to drop a protocol from a custom build.
+
+// ComNav K803 as an RTK rover (ASCII).
+// Safe to repeat every boot: it first pulls the port back out of RTCM
+// auto-detect, where the receiver ignores ASCII commands.
 #ifndef GNSS_INIT_K803
 #define GNSS_INIT_K803 1
 #endif
 
-// ---------------------------------------------------------------------------
-// Receiver init - u-blox ZED-F9P / ZED-X20P as an RTK rover (UBX)
-// ---------------------------------------------------------------------------
-// Alternative to GNSS_INIT_K803, selected per build environment (see
-// platformio.ini -> env:xiao_esp32c6_f9p). Speaks the UBX binary protocol
-// instead of the ComNav ASCII set: probes UART1 at GNSS_BAUD / 38400 / 9600,
-// moves the receiver to GNSS_BAUD, then configures a 1 Hz rover that streams
-// NMEA and accepts RTCM3 corrections on the same UART the bridge uses.
-//
+// u-blox ZED-F9P / ZED-X20P as an RTK rover (UBX).
 // One image drives both generations, chosen at run time by probing for
 // CFG-MSG rather than by a build flag:
 //   * HPG 1.51 (PROTVER 27.50, F9P) - classic CFG-PRT/RATE/NAV5/MSG/TP5/
@@ -56,52 +57,37 @@
 //   * HPG 2.10 (PROTVER 50.11, X20P) - the classic messages no longer exist,
 //     so every setting goes through the CFG-VALSET key database instead.
 #ifndef GNSS_INIT_UBX
-#define GNSS_INIT_UBX 0
+#define GNSS_INIT_UBX 1
 #endif
 
-// ---------------------------------------------------------------------------
-// Receiver init - Unicore UM980 as an RTK rover (ASCII)
-// ---------------------------------------------------------------------------
-// Alternative to both of the above, selected per build environment (see
-// platformio.ini -> env:xiao_esp32c6_um980). Speaks the Unicore ASCII command
-// set: finds the receiver's baud by asking for VERSION, moves the port to
-// GNSS_BAUD, clears its logs, puts it back into rover mode, then streams NMEA
-// at 1 Hz. RTCM3 corrections need no setup - the receiver identifies the RTCM
-// format on its own.
+// Unicore UM980 / UM982 as an RTK rover (ASCII).
+// Speaks the Unicore ASCII command set: finds the receiver's baud by asking
+// for VERSION, moves the port to the configured baud, clears its logs, puts
+// it back into rover mode, then streams NMEA at 1 Hz. RTCM3 corrections need
+// no setup - the receiver identifies the RTCM format on its own.
+// The model in the VERSION banner decides UM980 (rover) vs UM982 (dual-antenna
+// heading mode); no separate build is needed.
 #ifndef GNSS_INIT_UM980
-#define GNSS_INIT_UM980 0
+#define GNSS_INIT_UM980 1
 #endif
 
-// The receiver port the ESP32 UART is wired to. A UM980 has COM1, COM2 and
-// COM3, where COM3 is the module's own USB connector; every log command names
-// the port, so a wrong value here means commands that are accepted but
-// configure a port nothing listens to. Check it against the board you have and
-// in the boot log.
-//
-// A UM982 uses the same Unicore ASCII set, so the same define names its port.
+// Receiver port used for ComNav ASCII commands (UNLOGALL / LOG / INTERFACEMODE)
+// when the NVS port setting is empty. A ComNav has COM1..COM5; COM3 is this
+// board's wiring. Wrong value = commands accepted but applied to another port.
+#ifndef GNSS_CMD_PORT
+#define GNSS_CMD_PORT "COM3"
+#endif
+
+// Receiver port used for Unicore ASCII commands when the NVS port setting is
+// empty. A UM980 has COM1, COM2 and COM3, where COM3 is the module's own USB
+// connector.
 #ifndef GNSS_UM980_PORT
 #define GNSS_UM980_PORT "COM1"
 #endif
 
-// ---------------------------------------------------------------------------
-// Receiver init - Unicore UM982 as a dual-antenna RTK rover (ASCII)
-// ---------------------------------------------------------------------------
-// Same command set as the UM980, plus the two-antenna heading engine:
-// MODE HEADING2 switches the receiver to heading mode, where it measures the
-// baseline between ANT1 (master) and ANT2 (slave) and reports its true heading
-// as $GNTHS (manual 3.5, 7.2.10) and as $GNHPR with pitch and roll (7.4.9).
-// Both sentences are UM982-only; a UM980 rejects them.
-//
-// Heading is the angle from true north to the ANT1 -> ANT2 baseline, clockwise,
-// so which way the rover points depends on which antenna is in front - see
-// HARDWARE.md.
-#ifndef GNSS_INIT_UM982
-#define GNSS_INIT_UM982 0
-#endif
-
-// Fixed baseline length between the two antennas, in centimetres, and the
-// tolerable error on it (manual 4.17 CONFIG HEADING LENGTH). The engine uses
-// it as a constraint, which is what makes the heading repeatable.
+// Default UM982 baseline length between the two antennas, in centimetres, and
+// the tolerable error on it (manual 4.17 CONFIG HEADING LENGTH). Used until
+// the dashboard stores another value in NVS.
 //
 // 0 = do not send the command and let the receiver measure the baseline itself.
 // That is the honest default: a wrong length is worse than none, because the
@@ -125,17 +111,16 @@
 #define GNSS_UBX_WAIT_MS 400
 #endif
 
-// Baud probe window per rate during autodetect.
+// Baud probe window per rate during UBX autodetect.
 #ifndef GNSS_UBX_PROBE_MS
 #define GNSS_UBX_PROBE_MS 600
 #endif
 
-// The receiver port this ESP32 UART is wired to - LOG targets and the final
-// INTERFACEMODE name it. Not the PC's COM port. Check it in the boot log: the
-// receiver answers "Command accepted! Port: COMn." and a mismatch shows up as
-// commands that are accepted but land on a port nothing is listening to.
-#ifndef GNSS_CMD_PORT
-#define GNSS_CMD_PORT "COM3"
+// Window per protocol per baud while the boot dispatcher identifies a
+// receiver. The answer comes in milliseconds; the window only has to outlast
+// a receiver that is still booting or busy with a flash write.
+#ifndef GNSS_DETECT_PROBE_MS
+#define GNSS_DETECT_PROBE_MS 300
 #endif
 
 // Per-command settle time. The whole sequence costs roughly
@@ -248,6 +233,20 @@
 #endif
 #ifndef WEBSOCKET_PORT
 #define WEBSOCKET_PORT 81
+#endif
+
+// ---------------------------------------------------------------------------
+// NTRIP client (optional)
+// ---------------------------------------------------------------------------
+// Enable to fetch RTCM3 corrections from an NTRIP caster over Wi-Fi STA.
+// The rover no longer depends on the phone for corrections - it connects to
+// the caster itself and feeds the receiver directly.
+//
+// Requires Wi-Fi STA to be configured and connected to a network with internet
+// access (phone hotspot, router, 4G modem). Settings are stored in NVS and
+// edited from the dashboard.
+#ifndef USE_NTRIP
+#define USE_NTRIP 1
 #endif
 
 // ---------------------------------------------------------------------------

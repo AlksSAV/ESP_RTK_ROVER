@@ -27,3 +27,7 @@ GnssFix gnssFixState();
 
 // "no fix" / "single" / "float" / "rtk fixed" - for logs.
 const char *gnssFixName(GnssFix fix);
+
+// Last valid GGA sentence with '$' and checksum, or nullptr if none yet.
+// Used by the NTRIP client to upload GGA to the caster.
+const char *gnssLastGga();

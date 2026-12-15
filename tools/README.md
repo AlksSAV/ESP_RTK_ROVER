@@ -160,7 +160,8 @@ PC has to be joined to that AP first.
 ## Notes
 
 - **Port name versus port number.** The scripts take a Windows port (`COM13`).
-  `GNSS_CMD_PORT` in `src/config.h` is the receiver's own label — `COM3` on this board, the port
+  The receiver port (the **Receiver** card setting in the dashboard, `GNSS_CMD_PORT` in
+  `src/config.h` as its default) is the receiver's own label — `COM3` on this board, the port
   the ESP32 is wired to — and has nothing to do with it.
 - **`OK!` is not proof.** `LOG TRACKSTATA` answers `OK! Command accepted!` and emits nothing.
   These scripts report what actually came back, not just the acknowledgement.

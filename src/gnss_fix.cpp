@@ -25,6 +25,10 @@ uint8_t lastQuality = 0;
 uint32_t lastGgaMs = 0;
 bool haveGga = false;
 
+// Last valid GGA sentence with '$' prefix and checksum, for NTRIP upload.
+char lastGga[kMaxSentence + 2];
+bool haveLastGga = false;
+
 int hexDigit(char c) {
   if (c >= '0' && c <= '9') return c - '0';
   if (c >= 'A' && c <= 'F') return c - 'A' + 10;
@@ -79,6 +83,14 @@ void handleSentence(const char *s, size_t len) {
   lastQuality = (uint8_t)(*q - '0');
   lastGgaMs = millis();
   haveGga = true;
+
+  // Save the full sentence (with '$' and checksum) for NTRIP upload.
+  if (len + 2 <= sizeof(lastGga)) {
+    lastGga[0] = '$';
+    memcpy(lastGga + 1, s, len);
+    lastGga[len + 1] = '\0';
+    haveLastGga = true;
+  }
 }
 
 GnssFix qualityToFix(uint8_t q) {
@@ -144,4 +156,8 @@ const char *gnssFixName(GnssFix fix) {
     default:
       return "no fix";
   }
+}
+
+const char *gnssLastGga() {
+  return haveLastGga ? lastGga : nullptr;
 }

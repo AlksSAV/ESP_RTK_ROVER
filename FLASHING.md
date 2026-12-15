@@ -49,39 +49,13 @@ pio device monitor -p COM7   # ...on a specific port
 
 | Environment | Receiver | What it does |
 |---|---|---|
-| `xiao_esp32c6_ble` | ComNav K803 | **Default.** BLE + Wi-Fi AP, K803 configured over ASCII at boot |
-| `xiao_esp32c6_f9p` | u-blox ZED-F9P / ZED-X20P | Same bridge, UBX receiver init instead of the ComNav command set. The configuration path (classic CFG-* vs CFG-VALSET) is picked at boot |
-| `xiao_esp32c6_um980` | Unicore UM980 | Same bridge, Unicore ASCII receiver init: baud probed with `VERSION`, port moved to `GNSS_BAUD`, logs cleared, rover mode re-asserted, NMEA at 1 Hz |
-| `xiao_esp32c6_um982` | Unicore UM982 | Same sequence plus `MODE HEADING2`: dual-antenna heading, `$GNTHS` and `$GNHPR` added to the 1 Hz NMEA |
+| `xiao_esp32c6_ble` | any supported receiver | **Default.** BLE + Wi-Fi AP, universal rover image: the attached receiver is identified at boot and configured over its own protocol |
 | `xiao_esp32c6_sim` | none | The firmware generates its own NMEA at 1 Hz. Bench-only |
 
-For a **u-blox ZED-F9P or ZED-X20P** receiver, build the F9P environment instead — same firmware,
-UBX receiver init instead of the ComNav ASCII sequence. One image drives both generations: F9P
-(HPG 1.51) through the classic `CFG-*` messages, X20P (HPG 2.10) through `CFG-VALSET` keys:
-
-```powershell
-pio run -e xiao_esp32c6_f9p -t upload
-```
-
-For a **Unicore UM980** receiver, build the UM980 environment — the ESP32 configures the chip over
-its own ASCII command set. Check `GNSS_UM980_PORT` in `src/config.h` first: a UM980 has COM1, COM2
-and COM3, and COM3 is the module's own USB connector:
-
-```powershell
-pio run -e xiao_esp32c6_um980 -t upload
-```
-
-For a **Unicore UM982 with two antennas**, build the UM982 environment. It runs the same Unicore
-sequence and then switches the receiver into dual-antenna heading mode, adding `$GNTHS` (true
-heading) and `$GNHPR` (heading, pitch, roll) to the NMEA stream:
-
-```powershell
-pio run -e xiao_esp32c6_um982 -t upload
-```
-
-Set `GNSS_UM982_BASELINE_CM` in `src/config.h` to the measured distance between the two antenna
-phase centres before flashing if you know it; at the default `0` the receiver measures the
-baseline itself.
+There is one rover image, not one per receiver. At boot it scans the UART at the standard rates
+and probes each protocol — u-blox (`MON-VER`), Unicore (`VERSION` banner), ComNav (`LOG VERSION`)
+— and configures whichever answers. A UM982 is recognised by its banner and gets the dual-antenna
+heading sequence; the u-blox path (classic `CFG-*` vs `CFG-VALSET`) is picked the same way.
 
 For a **link test with no receiver wired at all** (`nmea_sim.cpp` reports a fixed position with
 GGA quality 4, so BLE, the Wi-Fi AP, a GIS app and the status LED — steady green — can all be
@@ -97,22 +71,35 @@ pio run -e xiao_esp32c6_sim -t upload
 The monitor is configured with `esp32_exception_decoder` and timestamps, so a crash gives you
 a decoded backtrace rather than raw addresses.
 
+### Receiver settings (dashboard, no reflash)
+
+The protocol, the target baud, the receiver port and the UM982 baseline are stored in NVS and
+edited from the dashboard (**Receiver** card at `http://192.168.4.1/`). They are applied on the
+next boot; the boot log prints what was detected.
+
+| Setting | Default | Why you would touch it |
+|---|---|---|
+| Protocol | `Auto-detect` | Force one protocol when the board is wired to a known receiver |
+| UART baud | `115200` | The rate the receiver should run at. The boot scan finds it at any rate and moves it here |
+| Receiver port | family default | `COM3` for a ComNav, `COM1` for a Unicore. Every log command names it — a wrong value means commands that are accepted but configure a port nothing listens to. Empty = the family default |
+| UM982 baseline (cm) | `0` | Measured distance between the two antenna phase centres. `0` lets the receiver measure it itself |
+
 ### Things worth changing in `src/config.h`
 
 | Setting | Why you would touch it |
 |---|---|
-| `GNSS_BAUD` | The receiver's UART is not at 115200 |
+| `GNSS_BAUD` | Default target baud for a fresh board (the dashboard setting wins once it has been saved) |
 | `LINK_DEVICE_NAME` | You run more than one rover |
-| `GNSS_CMD_PORT` | Which receiver port the ESP32 is wired to — `COM3` on this board. `LOG`/`INTERFACEMODE` name that port; getting it wrong means commands that are accepted but configure a port nothing listens to |
-| `GNSS_INIT_K803` | Set `0` for an already-configured or non-ComNav receiver |
-| `GNSS_INIT_UBX` | `1` for a u-blox F9P or X20P (set by the `xiao_esp32c6_f9p` env) |
-| `GNSS_INIT_UM980` | `1` for a Unicore UM980 (set by the `xiao_esp32c6_um980` env) |
-| `GNSS_INIT_UM982` | `1` for a Unicore UM982 with two antennas (set by the `xiao_esp32c6_um982` env) |
-| `GNSS_UM982_BASELINE_CM` | Distance between the two UM982 antenna phase centres, in cm. `0` (default) lets the receiver measure it |
-| `GNSS_UM980_PORT` | Which UM980/UM982 port the ESP32 is wired to — `COM1` by default, `COM3` is the module's own USB connector. Every log command names it |
+| `GNSS_CMD_PORT` | Default ComNav receiver port when the NVS setting is empty — `COM3` on this board |
+| `GNSS_UM980_PORT` | Default Unicore receiver port when the NVS setting is empty — `COM1` by default, `COM3` is the module's own USB connector |
+| `GNSS_INIT_K803` | Set `0` to drop the ComNav protocol from a custom build |
+| `GNSS_INIT_UBX` | Set `0` to drop the u-blox protocol from a custom build |
+| `GNSS_INIT_UM980` | Set `0` to drop the Unicore protocol from a custom build |
+| `GNSS_UM982_BASELINE_CM` | Default UM982 antenna baseline, in cm. `0` (default) lets the receiver measure it |
 | `GNSS_UBX_DYNMODEL` | F9P dynamic model: 3 pedestrian (default), 0 portable, 2 stationary |
 | `USE_PPS` | `1` only together with a wire on `PIN_PPS`; a floating pin counts noise and the stats line then reports a fake pulse rate |
 | `USE_WIFI_AP` | `0` for BLE only |
+| `USE_NTRIP` | `1` for the on-board NTRIP client (default). Set `0` to disable it — the rover then only gets corrections from the phone |
 | `BLE_TX_POWER_DBM` | More BLE range, at the cost of current |
 | `DEBUG_USB` | Set `0` to silence the console |
 
@@ -171,7 +158,9 @@ USB re-enumerates.
 ### Normal boot (all commands accepted)
 
 ```
-[GNSS] K803 rover init on COM3
+[GNSS] rover init: protocol=auto, target baud=115200, port=default
+[GNSS] detected ComNav at 115200 baud
+[GNSS] ComNav rover init on COM3
 [>] INTERFACEMODE COMPASS COMPASS ON
 [<] $command,INTERFACEMODE COMPASS COMPASS ON,response: OK*…
 [>] LOG VERSION
@@ -181,7 +170,7 @@ USB re-enumerates.
 …
 [>] INTERFACEMODE COM3 AUTO NMEA ON
 [<] $command,INTERFACEMODE COM3 AUTO NMEA ON,response: OK*…
-[GNSS] init done - COM3 is in RTCM auto-detect mode
+[GNSS] init done - COM3 is in RTCM auto-detect mode at 115200 baud
 [BLE] advertising as "ESP32-RTK-4AAE" (xx:xx:xx:xx:4a:ae)
 [SYS] watchdog 5000 ms
 [SYS] ESP32-RTK-4AAE via BLE - UART1 @ 115200 (RX=GPIO17, TX=GPIO16)
@@ -191,7 +180,9 @@ USB re-enumerates.
 ### Warning (some commands rejected)
 
 ```
-[GNSS] K803 rover init on COM3
+[GNSS] rover init: protocol=auto, target baud=115200, port=default
+[GNSS] detected ComNav at 115200 baud
+[GNSS] ComNav rover init on COM3
 …
 [>] SET APPSCENE Survey
 [<] Error! Invalid key word!
@@ -207,12 +198,8 @@ USB re-enumerates.
 ### No reply (receiver not answering)
 
 ```
-[GNSS] K803 rover init on COM3
-[>] INTERFACEMODE COMPASS COMPASS ON
-[<] (no response)
-[>] LOG VERSION
-[<] (no response)
-[GNSS] NO REPLY - receiver not answering, init aborted
+[GNSS] rover init: protocol=auto, target baud=115200, port=default
+[GNSS] NO REPLY - no receiver answered on UART at any standard rate
 [BLE] advertising as "ESP32-RTK-4AAE" (xx:xx:xx:xx:4a:ae)
 [SYS] watchdog 5000 ms
 [SYS] ESP32-RTK-4AAE via BLE - UART1 @ 115200 (RX=GPIO17, TX=GPIO16) - init NO REPLY (receiver not answering)
@@ -226,9 +213,11 @@ watchdog — a 5-second timer that forces a restart when `loop()` stops returnin
 
 ```
 [SYS] previous run ended by watchdog reset (loop() hung)
-[GNSS] K803 rover init on COM3
+[GNSS] rover init: protocol=auto, target baud=115200, port=default
+[GNSS] detected ComNav at 115200 baud
+[GNSS] ComNav rover init on COM3
 …
-[GNSS] init done - COM3 is in RTCM auto-detect mode
+[GNSS] init done - COM3 is in RTCM auto-detect mode at 115200 baud
 [BLE] advertising as "ESP32-RTK-4AAE" (xx:xx:xx:xx:4a:ae)
 [SYS] watchdog 5000 ms
 [SYS] ESP32-RTK-4AAE via BLE - UART1 @ 115200 (RX=GPIO17, TX=GPIO16)
@@ -321,6 +310,29 @@ which is how a receiver that answers every ping can still stream nothing.
 **Bisecting a hardware problem:** flash and verify the board **standalone** first. Only then
 add GND, then VCC, then the data lines — one at a time. Whichever step breaks it names the
 culprit.
+
+---
+
+## 3. On-board NTRIP client (after flashing)
+
+The rover can fetch RTCM3 corrections from an NTRIP caster over Wi-Fi — no phone needed for the
+correction path. This is configured **after flashing**, through the dashboard.
+
+1. Power the rover and connect to its Wi-Fi AP (`ESP32-RTK`, password `12345678`).
+2. Open `http://192.168.4.1/` — the dashboard.
+3. In the **NTRIP** card fill in:
+   - **Wi-Fi SSID / Password** — the network with internet access (phone hotspot, router, 4G modem).
+   - **Host / Port / Mountpoint** — your caster (e.g. `pidt.net`, `2101`, `2307`).
+   - **Username / Password** — caster credentials if required.
+   - **GGA interval** — seconds between position uploads to the caster. `0` disables it.
+     VRS mountpoints need GGA; plain RTCM casters usually do not.
+4. Press **Save**. The rover joins the new Wi-Fi and the NTRIP client connects to the caster.
+
+Settings are stored in flash (NVS) and survive reboots. The client reconnects automatically if
+the caster drops the connection.
+
+> ⚠️ **The NTRIP card only appears when the dashboard is served by the rover itself**
+> (`http://192.168.4.1/`). Opening the HTML file from disk does not show it.
 
 ---
 
