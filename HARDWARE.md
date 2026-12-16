@@ -227,6 +227,28 @@ What that means in practice:
 - **Cable lengths matter less than the sky.** Two identical antennas on equal-length cables keep
   the phase centres predictable; two different antennas do not.
 
+### Tilt compensation (pole base)
+
+When the two antennas are mounted **along a survey pole** — ANT1 (master, the one the position
+refers to) at the top and ANT2 below it — the baseline points down the pole, so the attitude in
+`$GNHPR` describes the pole's own tilt. The dashboard then recomputes the antenna position onto
+the ground point, so a tilted pole still reports the right point:
+
+- Enter the **pole length** in the dashboard (**Receiver** card → Pole length) — the distance
+  from the ANT1 phase centre down the pole to the point where the pole touches the ground. `0`
+  (the default) turns the recomputation off; the dashboard then shows the raw antenna position.
+- With a length set, a **Pole base** card appears: the tilt-compensated latitude/longitude and
+  height, plus the pole's tilt from the vertical and the horizontal offset it caused.
+- The math uses `$GNHPR`'s **heading** (the baseline azimuth) and **pitch** (its elevation from
+  the horizon): the ground point is `L·cos(pitch)` away horizontally in the heading direction and
+  `L·sin(pitch)` down. A vertical pole reads `pitch ≈ -90°`, giving zero offset and one pole
+  length of height reduction. Roll — the spin around the baseline — does not move the ground
+  point and is ignored.
+- This is a dashboard-only recomputation: the receiver is not configured with the pole length,
+  and the antenna position itself is never rewritten. Tilt compensation therefore needs a live
+  `$GNHPR` (the card disappears with it) and only applies to a UM982 mounted this way — the K803,
+  the u-blox boards and a single-antenna UM980 have no attitude to use.
+
 Nothing extra is wired to the ESP32: both antennas go into the receiver's own RF connectors and
 the UART stays the same four wires as above.
 

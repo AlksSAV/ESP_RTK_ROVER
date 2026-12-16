@@ -1,10 +1,10 @@
 #pragma once
 
 // Receiver settings that survive a reflash: which protocol to speak, which
-// baud the UART runs at, which receiver port the commands name, and the
-// UM982 baseline length. They live in NVS and are edited from the dashboard,
-// so a receiver can be moved to another port or another baud without a
-// rebuild.
+// baud the UART runs at, which receiver port the commands name, the UM982
+// baseline length, and the pole length for UM982 tilt compensation. They live
+// in NVS and are edited from the dashboard, so a receiver can be moved to
+// another port or another baud without a rebuild.
 
 #include <stdint.h>
 
@@ -24,6 +24,7 @@ struct GnssSettings {
   uint32_t baud;      // baud the receiver is configured to
   char port[8];       // "COM1".."COM3"; empty = the family default
   uint16_t baselineCm;  // UM982 antenna baseline, 0 = receiver measures it
+  uint16_t poleLenCm;   // UM982 pole length for tilt compensation, 0 = off
 };
 
 // Fills *out with the stored settings, or with the config.h defaults when NVS

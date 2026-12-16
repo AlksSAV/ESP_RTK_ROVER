@@ -150,8 +150,9 @@ sits in front defines what "0°" means. Mount the pair the same way every time a
 
 ### Receiver settings live in NVS
 
-The protocol, the target baud, the receiver port and the UM982 baseline are stored in flash and
-edited from the dashboard (**Receiver** card at `http://192.168.4.1/`) — no reflash needed.
+The protocol, the target baud, the receiver port, the UM982 baseline and the pole length are
+stored in flash and edited from the dashboard (**Receiver** card at `http://192.168.4.1/`) — no
+reflash needed.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -159,6 +160,7 @@ edited from the dashboard (**Receiver** card at `http://192.168.4.1/`) — no re
 | UART baud | `115200` | The rate the receiver is configured to. The boot scan still finds it at any other rate and moves it here |
 | Receiver port | family default | `COM3` for a ComNav, `COM1` for a Unicore. Every log command names it, so a wrong value means commands that are accepted but configure a port nothing listens to. Empty = the family default |
 | UM982 baseline (cm) | `0` | Measured distance between the two antenna phase centres. `0` lets the receiver measure it itself |
+| Pole length (cm) | `0` | UM982 tilt compensation: the distance from the ANT1 phase centre down the pole to the ground point. `0` turns the recomputation off |
 
 Settings are applied on the next boot; the boot log prints what was detected and at which baud.
 
@@ -217,12 +219,15 @@ Two ways to get data:
 One self-contained HTML file. Decodes the stream live: fix quality, position, σ values, DOPs,
 correction age, and a raw NMEA log with checksum errors highlighted. On a dual-antenna receiver
 (UM982) it also grows an **Attitude** card — heading, pitch and roll from `$GNTHS` / `$GNHPR`.
+When the UM982's two antennas are mounted along the pole (ANT1 on top) and a pole length is set,
+a **Pole base** card recomputes the antenna position onto the ground point from the attitude —
+tilt compensation.
 If the receiver is asked for `LOG COM3 BESTPOSA ONTIME 1` (`COM3` being the receiver port the
 ESP32 sits on — the **Receiver** card setting), the dashboard also shows the engine's own verdict —
 Pos type (`SINGLE` / `PSRDIFF` / `NARROW_FLOAT` / `NARROW_INT`) and σ straight from the RTK engine.
 Served by the rover itself it also carries the two settings cards — **Receiver** (protocol, baud,
-port, UM982 baseline) and **NTRIP**. Nothing is uploaded anywhere — your position stays in your
-browser.
+port, UM982 baseline, pole length) and **NTRIP**. Nothing is uploaded anywhere — your position stays
+in your browser.
 
 <p align="center">
   <img src="media/swmaps-rtk-float.png" width="270" alt="SW Maps on iPhone showing RTK FLOAT 31(23), correction age 1.0 s and the rover position on the map">

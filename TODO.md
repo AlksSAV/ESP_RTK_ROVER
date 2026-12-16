@@ -20,13 +20,24 @@
       baud, порт, UM982 baseline) — в NVS, правятся карточкой Receiver в дашборде.
       Реализовано: `src/gnss_detect.cpp` (диспетчер + пробы), `src/gnss_settings.cpp/h`
       (NVS), `src/gnss_init.cpp` / `gnss_init_ubx.cpp` / `gnss_init_um980.cpp`
-      (инициализаторы), HTTP API `/api/gnss`, карточка Receiver в дашборде.
+      (NVS), HTTP API `/api/gnss`, карточка Receiver в дашборде.
+- [ ] **Поддержка Bynav BY5019C (M10) из upstream** — в upstream (коммит `b78accb`,
+      тег `v1.1.0`) добавлен чип Bynav BY5019C: преамбула `LOG VERSION`, команды
+      `UNLOGALL`, `FIX NONE`, `RTKTYPE ROVER`, `INTERFACEMODE COM2 AUTO BYNAV`,
+      `ASSIGNALL` по GPS/BDS/GLO/GAL/QZSS, `NMEATALKER AUTO`, `ECUTOFF 10`,
+      NMEA-логи на COM2 (GPGGA/GPRMC/GPVTG 5 Гц; GPGST/GPGSA/GPGSV 1 Гц),
+      `INTERFACEMODE COM3 NONE NONE`, `SAVECONFIG`. Особенность: заводской COM2
+      не принимает команды — первый boot на COM1 (RX1/TX1), со второго — на COM2
+      (RX2/TX2), команды всегда адресуют логи на COM2. В upstream это сделано
+      через `GNSS_RECEIVER` и `#if` в `gnss_init.cpp`, у нас другой диспетчер
+      (`gnss_detect.cpp` + `gnss_settings` в NVS), поэтому прямой merge даст
+      конфликты в `config.h`/`gnss_init.cpp`/`gnss_init.h`/`platformio.ini` —
+      переносить как отдельный детектор/инициализатор Bynav (см. также J2
+      pinout и двухшаговое подключение в upstream HARDWARE.md).
 - [ ] **PPK / запись сырых наблюдений** — логировать RAWX / ComNav RAW / Unicore raw
       на SD-карту или отдавать потоком по Wi-Fi для постобработки.
 - [ ] **Настраиваемая частота (5–10 Гц) и профили динамики** — сейчас 1 Гц, для
       движения мало; профили «пеший / авто / лодка» вместо одного `GNSS_UBX_DYNMODEL`.
-- [ ] **Компенсация наклона вехи (tilt compensation)** — у UM982 pitch/roll уже
-      приходят; пересчитывать координаты основания вехи. Для K803 с IMU — аналогично.
 
 ## Полевые удобства
 
@@ -35,7 +46,6 @@
 - [ ] **Мониторинг батареи** (ADC на XIAO) с предупреждением о низком заряде
       и deep sleep для автономной работы.
 - [ ] **OTA-обновление по Wi-Fi** — не таскать USB в поле.
-- [ ] **Ввод высоты антенны/вехи в дашборде** и показ высоты точки.
 
 ## Диагностика и надёжность
 

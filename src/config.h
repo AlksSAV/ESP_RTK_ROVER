@@ -97,6 +97,19 @@
 #define GNSS_UM982_BASELINE_CM 0
 #endif
 
+// Default pole (rod) length for UM982 tilt compensation, in centimetres: the
+// distance from the ANT1 phase centre down the pole to the point where the
+// pole touches the ground. Used until the dashboard stores another value in
+// NVS. The receiver itself is not configured with it - the dashboard uses it
+// to recompute the antenna position onto the ground point from $GNHPR.
+//
+// 0 = tilt compensation off; the dashboard shows the antenna position only.
+// Applies to a UM982 whose two antennas are mounted along the pole with ANT1
+// (master, the one GGA refers to) at the top - see HARDWARE.md.
+#ifndef GNSS_POLE_LEN_CM
+#define GNSS_POLE_LEN_CM 0
+#endif
+
 // UBX-CFG-NAV5 dynamic model: 0 portable, 2 stationary, 3 pedestrian,
 // 4 automotive, 5 sea, 6 airborne <1g. Pedestrian is the honest default for a
 // pole that is carried between points; stationary filters harder but lets the

@@ -93,7 +93,8 @@ static void handleGetGnss() {
   json += "\"proto\":" + String((unsigned)s.proto) + ",";
   json += "\"baud\":" + String((unsigned long)s.baud) + ",";
   json += "\"port\":\"" + jsonEscape(s.port) + "\",";
-  json += "\"baselineCm\":" + String(s.baselineCm);
+  json += "\"baselineCm\":" + String(s.baselineCm) + ",";
+  json += "\"poleLenCm\":" + String(s.poleLenCm);
   json += "}";
   httpServer.send(200, "application/json", json);
 }
@@ -121,11 +122,16 @@ static void handlePostGnss() {
     const long base = httpServer.arg("baselineCm").toInt();
     if (base >= 0 && base <= 65535) s.baselineCm = (uint16_t)base;
   }
+  if (httpServer.hasArg("poleLenCm")) {
+    const long pole = httpServer.arg("poleLenCm").toInt();
+    if (pole >= 0 && pole <= 65535) s.poleLenCm = (uint16_t)pole;
+  }
 
   gnssSaveSettings(&s);
-  DBG("[GNSS] settings saved: proto=%u baud=%lu port=%s base=%u\n",
+  DBG("[GNSS] settings saved: proto=%u baud=%lu port=%s base=%u pole=%u\n",
       (unsigned)s.proto, (unsigned long)s.baud,
-      s.port[0] ? s.port : "default", (unsigned)s.baselineCm);
+      s.port[0] ? s.port : "default", (unsigned)s.baselineCm,
+      (unsigned)s.poleLenCm);
   httpServer.send(200, "application/json", "{\"ok\":true}");
 }
 

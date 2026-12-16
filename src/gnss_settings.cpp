@@ -18,6 +18,7 @@ void gnssLoadSettings(GnssSettings *out) {
   out->proto = GNSS_PROTO_AUTO;
   out->baud = GNSS_BAUD;
   out->baselineCm = GNSS_UM982_BASELINE_CM;
+  out->poleLenCm = GNSS_POLE_LEN_CM;
 
   Preferences prefs;
   if (!prefs.begin(kNamespace, true)) return;
@@ -27,6 +28,7 @@ void gnssLoadSettings(GnssSettings *out) {
   if (baudValid(baud)) out->baud = baud;
   prefs.getString("port", out->port, sizeof(out->port));
   out->baselineCm = prefs.getUShort("base", GNSS_UM982_BASELINE_CM);
+  out->poleLenCm = prefs.getUShort("pole", GNSS_POLE_LEN_CM);
 
   prefs.end();
 
@@ -41,6 +43,7 @@ void gnssSaveSettings(const GnssSettings *s) {
   prefs.putULong("baud", baudValid(s->baud) ? s->baud : GNSS_BAUD);
   prefs.putString("port", s->port);
   prefs.putUShort("base", s->baselineCm);
+  prefs.putUShort("pole", s->poleLenCm);
 
   prefs.end();
 }

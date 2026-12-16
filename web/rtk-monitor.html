@@ -222,6 +222,27 @@
     </div>
   </div>
 
+  <div class="card" id="poleCard" hidden>
+    <h2>Pole base <span class="spacer"></span>
+      <span style="font-weight:400;text-transform:none;letter-spacing:0">tilt-compensated · GNHPR</span>
+    </h2>
+    <div class="coords">
+      <div class="coord">
+        <div class="label">Latitude</div>
+        <div class="val" id="poleLat">–</div>
+      </div>
+      <div class="coord">
+        <div class="label">Longitude</div>
+        <div class="val" id="poleLon">–</div>
+      </div>
+    </div>
+    <div class="grid" style="margin-top:12px">
+      <div class="cell"><div class="k">Height MSL</div><div class="v" id="poleAlt">–</div></div>
+      <div class="cell"><div class="k">Tilt</div><div class="v" id="poleTilt">–</div></div>
+      <div class="cell"><div class="k">Offset</div><div class="v" id="poleOffset">–</div></div>
+    </div>
+  </div>
+
   <div class="card">
     <h2>Height &amp; quality <span class="spacer"></span>
       <span style="font-weight:400;text-transform:none;letter-spacing:0">GGA · BESTPOSA when present</span>
@@ -336,6 +357,7 @@
     <div class="form-row">
       <label>Receiver port<input type="text" id="gnssPort" placeholder="auto (COM3 / COM1)"></label>
       <label>UM982 baseline (cm)<input type="number" id="gnssBaseline" value="0" min="0" max="65535"></label>
+      <label>Pole length (cm)<input type="number" id="gnssPoleLen" value="0" min="0" max="65535" placeholder="0 = off"></label>
     </div>
     <div class="form-row">
       <button class="primary" id="btnSaveGnss">Save</button>
@@ -377,6 +399,7 @@ const S = {
   gga: null, gst: null, gsa: null, rmc: null, vtg: null, zda: null,
   bestpos: null, bestposMs: 0,
   ths: null, thsMs: 0, hpr: null, hprMs: 0,
+  poleLenCm: 0,
   bytes: 0, sentences: 0, bad: 0,
   rateBytes: 0, rate: 0, lastFixMs: 0,
   lines: [], paused: false, dirty: true,
@@ -618,6 +641,46 @@ const HEADING_QF = {
   '9': ['sbas',       'var(--accent)'],
 };
 
+// --------------------------------------------------------------------------
+// Tilt compensation - project the antenna position down the pole to the ground
+// point, from the dual-antenna attitude in $GNHPR (Unicore §7.4.9).
+//
+// Mounting convention: ANT1 (master, the one GGA refers to) is at the TOP of
+// the pole and ANT2 below it, so the ANT1 -> ANT2 baseline points down along
+// the pole - a vertical pole reads pitch ≈ -90°. heading is the baseline
+// azimuth (0..360, clockwise from north) and pitch its elevation from the
+// horizon (-90..90, negative = down). Roll is the spin around the baseline and
+// does not move the ground point, so it is not used.
+//
+//   dNorth = L·cos(pitch)·cos(heading)
+//   dEast  = L·cos(pitch)·sin(heading)
+//   dUp    = L·sin(pitch)            // negative: the pole reaches down
+//
+// Returns { lat, lon, alt, tilt, offset }: the ground point, the pole's tilt
+// from the vertical (degrees) and the horizontal offset magnitude (metres).
+function tiltPoint(latDeg, lonDeg, altM, hpr, poleLenCm) {
+  const L = poleLenCm / 100;             // pole length in metres
+  const P = hpr.pitch * Math.PI / 180;   // pitch, radians
+  const H = hpr.heading * Math.PI / 180; // heading, radians
+
+  const dNorth = L * Math.cos(P) * Math.cos(H);
+  const dEast  = L * Math.cos(P) * Math.sin(H);
+  const dUp    = L * Math.sin(P);
+
+  // Local ENU displacement -> latitude/longitude deltas.
+  const R = 6378137;                          // WGS84 mean Earth radius, metres
+  const dLat = dNorth / R;                    // radians
+  const dLon = dEast / (R * Math.cos(latDeg * Math.PI / 180));
+
+  return {
+    lat: latDeg + dLat * 180 / Math.PI,
+    lon: lonDeg + dLon * 180 / Math.PI,
+    alt: altM + dUp,
+    tilt: Math.acos(Math.min(1, Math.abs(Math.sin(P)))) * 180 / Math.PI,
+    offset: L * Math.cos(P),
+  };
+}
+
 function render() {
   if (S.bestpos && performance.now() - S.bestposMs > BESTPOS_STALE_MS) {
     S.bestpos = null;
@@ -779,6 +842,25 @@ function render() {
     }
   } else {
     $('attitudeCard').hidden = true;
+  }
+
+  // Pole base - the tilt-compensated ground point. Needs three things: a pole
+  // length (set in the Receiver card), a position, and a live attitude from a
+  // dual-antenna UM982 ($GNHPR). Roll is not needed - see tiltPoint().
+  const base = bPos && isFinite(b.lat) ? { lat: b.lat, lon: b.lon, alt: b.hgt }
+             : g && g.lat !== null ? { lat: g.lat, lon: g.lon, alt: g.alt }
+             : null;
+  if (S.poleLenCm > 0 && hpr && isFinite(hpr.pitch) && isFinite(hpr.heading)
+      && base && isFinite(base.lat) && isFinite(base.lon) && isFinite(base.alt)) {
+    const tp = tiltPoint(base.lat, base.lon, base.alt, hpr, S.poleLenCm);
+    $('poleCard').hidden = false;
+    $('poleLat').textContent = tp.lat.toFixed(8);
+    $('poleLon').textContent = tp.lon.toFixed(8);
+    html('poleAlt', n(tp.alt, 4, 'm'));
+    html('poleTilt', n(tp.tilt, 1, '°'));
+    html('poleOffset', n(tp.offset, 3, 'm'));
+  } else {
+    $('poleCard').hidden = true;
   }
 
   if (!S.paused) {
@@ -1034,6 +1116,8 @@ async function loadGnssSettings() {
     $('gnssBaud').value = s.baud;
     $('gnssPort').value = s.port || '';
     $('gnssBaseline').value = s.baselineCm;
+    $('gnssPoleLen').value = s.poleLenCm;
+    S.poleLenCm = s.poleLenCm;
     $('gnssStatus').textContent = 'Stored settings are applied at boot';
   } catch (e) {}
 }
@@ -1044,10 +1128,15 @@ $('btnSaveGnss').addEventListener('click', async () => {
     baud: $('gnssBaud').value,
     port: $('gnssPort').value,
     baselineCm: $('gnssBaseline').value,
+    poleLenCm: $('gnssPoleLen').value,
   });
   try {
     await fetch('/api/gnss', { method: 'POST', body });
-    $('gnssStatus').textContent = 'Saved — reboot the rover to apply';
+    // The pole length only drives the dashboard's own recomputation, so it
+    // takes effect immediately; the receiver settings still need a reboot.
+    S.poleLenCm = Number($('gnssPoleLen').value) || 0;
+    S.dirty = true;
+    $('gnssStatus').textContent = 'Saved — reboot the rover to apply receiver settings';
   } catch (e) {
     $('gnssStatus').textContent = 'Save failed';
   }

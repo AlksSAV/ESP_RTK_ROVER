@@ -73,9 +73,9 @@ a decoded backtrace rather than raw addresses.
 
 ### Receiver settings (dashboard, no reflash)
 
-The protocol, the target baud, the receiver port and the UM982 baseline are stored in NVS and
-edited from the dashboard (**Receiver** card at `http://192.168.4.1/`). They are applied on the
-next boot; the boot log prints what was detected.
+The protocol, the target baud, the receiver port, the UM982 baseline and the pole length are
+stored in NVS and edited from the dashboard (**Receiver** card at `http://192.168.4.1/`). They are
+applied on the next boot; the boot log prints what was detected.
 
 | Setting | Default | Why you would touch it |
 |---|---|---|
@@ -83,6 +83,7 @@ next boot; the boot log prints what was detected.
 | UART baud | `115200` | The rate the receiver should run at. The boot scan finds it at any rate and moves it here |
 | Receiver port | family default | `COM3` for a ComNav, `COM1` for a Unicore. Every log command names it — a wrong value means commands that are accepted but configure a port nothing listens to. Empty = the family default |
 | UM982 baseline (cm) | `0` | Measured distance between the two antenna phase centres. `0` lets the receiver measure it itself |
+| Pole length (cm) | `0` | UM982 tilt compensation: the distance from the ANT1 phase centre down the pole to the ground point. `0` turns the recomputation off — see [HARDWARE.md → Two antennas](HARDWARE.md#two-antennas-um982) |
 
 ### Things worth changing in `src/config.h`
 
@@ -96,6 +97,7 @@ next boot; the boot log prints what was detected.
 | `GNSS_INIT_UBX` | Set `0` to drop the u-blox protocol from a custom build |
 | `GNSS_INIT_UM980` | Set `0` to drop the Unicore protocol from a custom build |
 | `GNSS_UM982_BASELINE_CM` | Default UM982 antenna baseline, in cm. `0` (default) lets the receiver measure it |
+| `GNSS_POLE_LEN_CM` | Default pole length for UM982 tilt compensation, in cm. `0` (default) leaves it off |
 | `GNSS_UBX_DYNMODEL` | F9P dynamic model: 3 pedestrian (default), 0 portable, 2 stationary |
 | `USE_PPS` | `1` only together with a wire on `PIN_PPS`; a floating pin counts noise and the stats line then reports a fake pulse rate |
 | `USE_WIFI_AP` | `0` for BLE only |

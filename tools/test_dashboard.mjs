@@ -227,5 +227,38 @@ console.log('\n10. no render() target is missing from the HTML');
 const missing = [...els.keys()].filter(id => !html.includes(`id="${id}"`));
 check('unknown element ids', missing.length ? missing.join(',') : 'none', 'none');
 
+// --- 11. tilt compensation: pole base from GGA + HPR --------------------
+// $GNHPR with heading 320.9610° and pitch -66.1712° (baseline pointing down
+// and to the north-west). With a 2 m pole the ground point is ~0.808 m away
+// horizontally (tilt ~23.8° from the vertical) and 2 m · sin(66.17°) ≈ 1.829 m
+// lower, i.e. north-west of the antenna position.
+console.log('\n11. tilt-compensated pole base');
+reset();
+feed(GGA_FIX);
+feed(HPR);
+run('render()');
+check('pole card hidden without a pole length', els.get('poleCard').hidden, true);
+
+run('S.poleLenCm = 200; S.dirty = true; render()');
+check('pole card visible with a pole length', els.get('poleCard').hidden, false);
+check('tilt ≈ 23.8°', parseFloat(text('poleTilt')), v => Math.abs(v - 23.83) < 0.1);
+check('offset ≈ 0.808 m', parseFloat(text('poleOffset')), v => Math.abs(v - 0.808) < 0.01);
+check('pole height ≈ 2.906 m', parseFloat(text('poleAlt')), v => Math.abs(v - 2.906) < 0.01);
+// heading 320.96° = north-west: the ground point is north and west of the antenna.
+check('pole lat north of antenna', parseFloat(els.get('poleLat').textContent), v => v > 45.26160271333);
+check('pole lon west of antenna', parseFloat(els.get('poleLon').textContent), v => v < 38.13065058833);
+
+// A vertical pole (pitch -90°) has no horizontal offset: the point is directly
+// below the antenna, one pole length down.
+const HPR_VERT = nmea('GNHPR,074615.00,000.0000,-90.0000,000.0000,4,47,0.00,0999');
+reset();
+run('S.poleLenCm = 200');
+feed(GGA_FIX);
+feed(HPR_VERT);
+run('render()');
+check('vertical pole: offset ≈ 0', parseFloat(text('poleOffset')), v => Math.abs(v) < 1e-6);
+check('vertical pole: tilt ≈ 0', parseFloat(text('poleTilt')), v => Math.abs(v) < 1e-6);
+check('vertical pole: height ≈ 2.7351 m', parseFloat(text('poleAlt')), v => Math.abs(v - (4.7351 - 2)) < 0.001);
+
 console.log(`\n${checks - failures}/${checks} checks passed`);
 process.exit(failures ? 1 : 0);
