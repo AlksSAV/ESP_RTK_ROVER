@@ -34,7 +34,11 @@ if (!script) {
 const mkEl = () => ({
   textContent: '', innerHTML: '', className: '', href: '', hidden: false,
   disabled: false, scrollHeight: 0, scrollTop: 0, clientHeight: 0,
-  style: { setProperty() {} }, addEventListener() {},
+  tabIndex: 0, attrs: {},
+  style: { setProperty() {} },
+  addEventListener() {}, focus() {},
+  setAttribute(k, v) { this.attrs[k] = String(v); },
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
 });
 
 const els = new Map();
@@ -259,6 +263,30 @@ run('render()');
 check('vertical pole: offset ≈ 0', parseFloat(text('poleOffset')), v => Math.abs(v) < 1e-6);
 check('vertical pole: tilt ≈ 0', parseFloat(text('poleTilt')), v => Math.abs(v) < 1e-6);
 check('vertical pole: height ≈ 2.7351 m', parseFloat(text('poleAlt')), v => Math.abs(v - (4.7351 - 2)) < 0.001);
+
+// --- 12. tabs: exactly one panel is visible at a time -------------------
+// The live cards, the receiver settings and the NTRIP client live in separate
+// panels now; a hidden panel is hidden from the parser's point of view too, so
+// a card that only exists on one tab must still be filled by render().
+console.log('\n12. tab switching');
+run("selectTab('receiver')");
+check('live panel hidden', els.get('panel-live').hidden, true);
+check('receiver panel visible', els.get('panel-receiver').hidden, false);
+check('ntrip panel hidden', els.get('panel-ntrip').hidden, true);
+check('receiver tab selected', els.get('tab-receiver').getAttribute('aria-selected'), 'true');
+check('live tab not selected', els.get('tab-live').getAttribute('aria-selected'), 'false');
+
+run("selectTab('nope')");
+check('unknown tab falls back to live', els.get('panel-live').hidden, false);
+
+// The engine verdict lives on the Receiver tab but is still rendered from the
+// NMEA stream - a hidden panel must not stop the parser.
+reset();
+feed(BESTPOS_INT);
+run('render()');
+check('engine verdict rendered while its panel is hidden',
+  els.get('bestposCard').hidden, false);
+check('engine verdict text', text('bpSoln'), 'RTK FIXED');
 
 console.log(`\n${checks - failures}/${checks} checks passed`);
 process.exit(failures ? 1 : 0);

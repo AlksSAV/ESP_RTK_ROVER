@@ -81,6 +81,32 @@
   .dot.live { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
   .dot.err  { background: var(--bad); }
 
+  /* ---- tabs ---- */
+  /* Sticky so the receiver settings or a long raw log do not push the way back
+     out of reach on a phone. */
+  .tabs {
+    display: flex; gap: 4px;
+    padding: 4px; margin-bottom: 14px;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; box-shadow: var(--shadow);
+    position: sticky; top: 8px; z-index: 20;
+    overflow-x: auto;
+  }
+  .tabs button {
+    flex: 1 1 0; padding: 8px 14px; border: 0; border-radius: 7px;
+    background: transparent; color: var(--ink-dim); font-weight: 550;
+    white-space: nowrap;
+  }
+  .tabs button:hover:not(:disabled):not([aria-selected="true"]) {
+    background: var(--panel-2); color: var(--ink);
+  }
+  .tabs button[aria-selected="true"] { background: var(--accent); color: #fff; }
+  .tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .panel:focus { outline: none; }
+  .panel > :last-child { margin-bottom: 0; }
+  [hidden] { display: none !important; }
+
   /* ---- fix banner ---- */
   .fix {
     display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;
@@ -199,6 +225,14 @@
     <span class="meta" id="fixTime">–</span>
   </div>
 
+  <div class="tabs" role="tablist" id="tabs" aria-label="Dashboard sections">
+    <button role="tab" id="tab-live" aria-controls="panel-live" aria-selected="true">Live</button>
+    <button role="tab" id="tab-receiver" aria-controls="panel-receiver" aria-selected="false" tabindex="-1">Receiver</button>
+    <button role="tab" id="tab-ntrip" aria-controls="panel-ntrip" aria-selected="false" tabindex="-1">NTRIP</button>
+  </div>
+
+  <section class="panel" id="panel-live" role="tabpanel" aria-labelledby="tab-live" tabindex="0">
+
   <div class="card">
     <h2>Position</h2>
     <div class="coords">
@@ -259,26 +293,6 @@
     </div>
   </div>
 
-  <div class="card" id="bestposCard" hidden>
-    <h2>Engine verdict <span class="spacer"></span>
-      <span style="font-weight:400;text-transform:none;letter-spacing:0">BESTPOSA · enable with <code>LOG COM1 BESTPOSA ONTIME 1</code></span>
-    </h2>
-    <div class="grid">
-      <div class="cell"><div class="k">Pos type</div><div class="v" id="bpSoln">–</div></div>
-      <div class="cell"><div class="k">Sol stat</div><div class="v" id="bpStat">–</div></div>
-      <div class="cell"><div class="k">σ Latitude</div><div class="v" id="bpSdLat">–</div></div>
-      <div class="cell"><div class="k">σ Longitude</div><div class="v" id="bpSdLon">–</div></div>
-      <div class="cell"><div class="k">σ Height</div><div class="v" id="bpSdHgt">–</div></div>
-      <div class="cell"><div class="k">Height MSL</div><div class="v" id="bpHgt">–</div></div>
-      <div class="cell"><div class="k">Undulation</div><div class="v" id="bpUnd">–</div></div>
-      <div class="cell"><div class="k">Height (ell.)</div><div class="v" id="bpHae">–</div></div>
-      <div class="cell"><div class="k">Corr. age</div><div class="v" id="bpDiffAge">–</div></div>
-      <div class="cell"><div class="k">Sats in soln</div><div class="v" id="bpSats">–</div></div>
-      <div class="cell"><div class="k">Station ID</div><div class="v" id="bpStn">–</div></div>
-      <div class="cell"><div class="k">Datum</div><div class="v" id="bpDatum">–</div></div>
-    </div>
-  </div>
-
   <div class="card">
     <h2>Quality &amp; motion <span class="spacer"></span>
       <span style="font-weight:400;text-transform:none;letter-spacing:0">GST · GSA · RMC · VTG</span>
@@ -305,6 +319,82 @@
       <div class="cell"><div class="k">Roll</div><div class="v" id="roll">–</div></div>
       <div class="cell"><div class="k">Heading fix</div><div class="v" id="hdgMode">–</div></div>
     </div>
+  </div>
+
+  </section>
+
+  <section class="panel" id="panel-receiver" role="tabpanel" aria-labelledby="tab-receiver" tabindex="0" hidden>
+
+  <div class="note" id="receiverOffline" hidden>
+    Receiver settings live in the rover's own flash and are served by the rover
+    itself. Connect to the Wi-Fi AP <b>ESP32-RTK</b> (password
+    <code>12345678</code>) and open <code>http://192.168.4.1/</code> to edit
+    them. The raw NMEA log below works over any transport.
+  </div>
+
+  <div class="card" id="receiverCard" hidden>
+    <h2>Receiver <span class="spacer"></span>
+      <span style="font-weight:400;text-transform:none;letter-spacing:0">stored in NVS · applied at boot</span>
+    </h2>
+    <div class="form-row">
+      <label>Protocol
+        <select id="gnssProto">
+          <option value="0">Auto-detect</option>
+          <option value="1">ComNav (K803)</option>
+          <option value="2">u-blox (F9P / X20P)</option>
+          <option value="3">Unicore (UM980 / UM982)</option>
+        </select>
+      </label>
+      <label>UART baud<input type="number" id="gnssBaud" value="115200" min="1200" max="921600" step="1"></label>
+    </div>
+    <div class="form-row">
+      <label>Receiver port<input type="text" id="gnssPort" placeholder="auto (COM3 / COM1)"></label>
+      <label>UM982 baseline (cm)<input type="number" id="gnssBaseline" value="0" min="0" max="65535"></label>
+      <label>Pole length (cm)<input type="number" id="gnssPoleLen" value="0" min="0" max="65535" placeholder="0 = off"></label>
+    </div>
+    <div class="form-row">
+      <button class="primary" id="btnSaveGnss">Save</button>
+    </div>
+    <div class="form-status" id="gnssStatus">–</div>
+  </div>
+
+  <div class="card" id="bestposCard" hidden>
+    <h2>Engine verdict <span class="spacer"></span>
+      <span style="font-weight:400;text-transform:none;letter-spacing:0">BESTPOSA · enable with <code>LOG COM1 BESTPOSA ONTIME 1</code></span>
+    </h2>
+    <div class="grid">
+      <div class="cell"><div class="k">Pos type</div><div class="v" id="bpSoln">–</div></div>
+      <div class="cell"><div class="k">Sol stat</div><div class="v" id="bpStat">–</div></div>
+      <div class="cell"><div class="k">σ Latitude</div><div class="v" id="bpSdLat">–</div></div>
+      <div class="cell"><div class="k">σ Longitude</div><div class="v" id="bpSdLon">–</div></div>
+      <div class="cell"><div class="k">σ Height</div><div class="v" id="bpSdHgt">–</div></div>
+      <div class="cell"><div class="k">Height MSL</div><div class="v" id="bpHgt">–</div></div>
+      <div class="cell"><div class="k">Undulation</div><div class="v" id="bpUnd">–</div></div>
+      <div class="cell"><div class="k">Height (ell.)</div><div class="v" id="bpHae">–</div></div>
+      <div class="cell"><div class="k">Corr. age</div><div class="v" id="bpDiffAge">–</div></div>
+      <div class="cell"><div class="k">Sats in soln</div><div class="v" id="bpSats">–</div></div>
+      <div class="cell"><div class="k">Station ID</div><div class="v" id="bpStn">–</div></div>
+      <div class="cell"><div class="k">Datum</div><div class="v" id="bpDatum">–</div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Raw NMEA <span class="spacer"></span>
+      <button class="sm" id="btnPause">Pause</button>
+      <button class="sm" id="btnClear">Clear</button>
+    </h2>
+    <pre id="log">Waiting for a connection…</pre>
+  </div>
+
+  </section>
+
+  <section class="panel" id="panel-ntrip" role="tabpanel" aria-labelledby="tab-ntrip" tabindex="0" hidden>
+
+  <div class="note" id="ntripOffline" hidden>
+    The NTRIP client is configured on the rover itself. Connect to the Wi-Fi AP
+    <b>ESP32-RTK</b> (password <code>12345678</code>) and open
+    <code>http://192.168.4.1/</code> to set the caster, the credentials and the
+    Wi-Fi network the rover joins.
   </div>
 
   <div class="card" id="ntripCard" hidden>
@@ -339,39 +429,7 @@
     <div class="form-status" id="ntripStatus">–</div>
   </div>
 
-  <div class="card" id="receiverCard" hidden>
-    <h2>Receiver <span class="spacer"></span>
-      <span style="font-weight:400;text-transform:none;letter-spacing:0">stored in NVS · applied at boot</span>
-    </h2>
-    <div class="form-row">
-      <label>Protocol
-        <select id="gnssProto">
-          <option value="0">Auto-detect</option>
-          <option value="1">ComNav (K803)</option>
-          <option value="2">u-blox (F9P / X20P)</option>
-          <option value="3">Unicore (UM980 / UM982)</option>
-        </select>
-      </label>
-      <label>UART baud<input type="number" id="gnssBaud" value="115200" min="1200" max="921600" step="1"></label>
-    </div>
-    <div class="form-row">
-      <label>Receiver port<input type="text" id="gnssPort" placeholder="auto (COM3 / COM1)"></label>
-      <label>UM982 baseline (cm)<input type="number" id="gnssBaseline" value="0" min="0" max="65535"></label>
-      <label>Pole length (cm)<input type="number" id="gnssPoleLen" value="0" min="0" max="65535" placeholder="0 = off"></label>
-    </div>
-    <div class="form-row">
-      <button class="primary" id="btnSaveGnss">Save</button>
-    </div>
-    <div class="form-status" id="gnssStatus">–</div>
-  </div>
-
-  <div class="card">
-    <h2>Raw NMEA <span class="spacer"></span>
-      <button class="sm" id="btnPause">Pause</button>
-      <button class="sm" id="btnClear">Clear</button>
-    </h2>
-    <pre id="log">Waiting for a connection…</pre>
-  </div>
+  </section>
 
   <div class="foot">
     <b id="statBytes">0</b> B &nbsp;·&nbsp;
@@ -1143,9 +1201,52 @@ $('btnSaveGnss').addEventListener('click', async () => {
 });
 
 // --------------------------------------------------------------------------
+// Tabs - the live cards, the receiver settings and the NTRIP client are each
+// long enough on their own, and on a phone they used to stack into one very
+// long scroll. The choice lives in the URL hash, so a reload - or a phone that
+// killed the page in the background - comes back to the same tab.
+// --------------------------------------------------------------------------
+const TABS = ['live', 'receiver', 'ntrip'];
+
+function selectTab(name) {
+  if (TABS.indexOf(name) < 0) name = 'live';
+  for (const t of TABS) {
+    const on = t === name;
+    const btn = $('tab-' + t);
+    btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    btn.tabIndex = on ? 0 : -1;
+    $('panel-' + t).hidden = !on;
+  }
+  if (typeof history !== 'undefined' && history.replaceState) {
+    history.replaceState(null, '', '#' + name);
+  }
+}
+
+$('tabs').addEventListener('click', e => {
+  const tab = e.target.closest('[role="tab"]');
+  if (tab) selectTab(tab.id.slice(4));
+});
+
+// Arrow keys move between tabs, as the ARIA tab pattern expects; only the
+// selected tab is in the tab order.
+$('tabs').addEventListener('keydown', e => {
+  let i = TABS.findIndex(t => $('tab-' + t).getAttribute('aria-selected') === 'true');
+  if (e.key === 'ArrowRight') i = (i + 1) % TABS.length;
+  else if (e.key === 'ArrowLeft') i = (i - 1 + TABS.length) % TABS.length;
+  else if (e.key === 'Home') i = 0;
+  else if (e.key === 'End') i = TABS.length - 1;
+  else return;
+  e.preventDefault();
+  selectTab(TABS[i]);
+  $('tab-' + TABS[i]).focus();
+});
+
+// --------------------------------------------------------------------------
 // Auto-detect: if served by the rover itself, use WebSocket.
 // --------------------------------------------------------------------------
 const onRoverWifi = location.hostname.startsWith('192.168.4.');
+
+selectTab((location.hash || '').slice(1));
 
 if (onRoverWifi) {
   $('unsupported').hidden = true;
@@ -1154,10 +1255,16 @@ if (onRoverWifi) {
   loadNtripSettings();
   loadGnssSettings();
   connectWs();
-} else if (!navigator.bluetooth) {
-  $('unsupported').hidden = false;
-  $('btnConnect').disabled = true;
-  setStatus('No transport available', 'err');
+} else {
+  // The settings API answers only on the rover's own HTTP server, so over BLE
+  // the two tabs explain where the settings are instead of showing empty forms.
+  $('receiverOffline').hidden = false;
+  $('ntripOffline').hidden = false;
+  if (!navigator.bluetooth) {
+    $('unsupported').hidden = false;
+    $('btnConnect').disabled = true;
+    setStatus('No transport available', 'err');
+  }
 }
 </script>
 </body>
