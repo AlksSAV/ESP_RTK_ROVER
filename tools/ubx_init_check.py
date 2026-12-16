@@ -1,14 +1,18 @@
 """Replay the firmware's F9P boot sequence against a receiver on a PC port.
 
 Usage:
-    python tools/ubx_init_check.py COM25
+    python tools/ubx_init_check.py COM25 [RATE]
 
 Every message is exactly the one src/gnss_init_ubx.cpp sends, in the same
 order, with the same payloads, and the ACK / NAK / silence of each is printed.
 This is how the sequence is verified without wiring the receiver to the ESP32.
 
+RATE is the NMEA rate in hertz - 1, 2, 5 or 10 - and defaults to 1. It sets
+CFG-RATE and the CFG-MSG rate of GGA, GSA, RMC and VTG; GSV and GST stay at
+1 Hz.
+
 WARNING: this writes the receiver's configuration and saves it to flash, same
-as a real boot does. It leaves the unit as a 115200-baud 1 Hz NMEA rover.
+as a real boot does. It leaves the unit as a 115200-baud NMEA rover.
 """
 import sys
 import time
@@ -22,6 +26,9 @@ ID_MON_VER = 0x04
 
 GNSS_BAUD = 115200
 DYNMODEL = 3
+# NMEA rate in hertz; a third argument overrides it, the same set the firmware
+# and the dashboard offer. GSV and GST stay at 1 Hz whatever this is.
+RATE_HZ = 1
 WAIT = 0.4
 PROBE = 0.6
 
@@ -95,7 +102,14 @@ def step(ser, name, cls, mid, payload=b"", wait=WAIT):
 
 
 def main():
+    global RATE_HZ
     port = sys.argv[1] if len(sys.argv) > 1 else "COM25"
+    if len(sys.argv) > 2:
+        rate = int(sys.argv[2])
+        if rate not in (1, 2, 5, 10):
+            print("rate must be 1, 2, 5 or 10 Hz")
+            return 1
+        RATE_HZ = rate
 
     ser = None
     found = 0
@@ -133,19 +147,23 @@ def main():
           % ("ok  " if ok else "--  ", GNSS_BAUD, "answered" if ok else "silent"))
 
     print("\nstep 3: rover configuration")
-    step(ser, "CFG-RATE 1 Hz", CLS_CFG, 0x08,
-         bytes([0xE8, 0x03, 0x01, 0x00, 0x01, 0x00]))
+    meas_ms = 1000 // RATE_HZ
+    step(ser, "CFG-RATE %d Hz" % RATE_HZ, CLS_CFG, 0x08,
+         bytes([meas_ms & 0xFF, (meas_ms >> 8) & 0xFF, 0x01, 0x00, 0x01, 0x00]))
 
     nav5 = bytearray(36)
     nav5[0] = 0x01
     nav5[2] = DYNMODEL
     step(ser, "CFG-NAV5 dynModel=%d" % DYNMODEL, CLS_CFG, 0x24, bytes(nav5))
 
-    nmea = [("GGA", 0x00), ("GSA", 0x02), ("GSV", 0x03), ("RMC", 0x04),
-            ("VTG", 0x05), ("GST", 0x07), ("ZDA", 0x08)]
-    for name, mid in nmea:
-        step(ser, "CFG-MSG %s rate 1" % name, CLS_CFG, 0x01,
-             bytes([0xF0, mid, 0, 1, 0, 0, 0, 0]))
+    # GGA, GSA, RMC and VTG follow the configured rate; GSV and GST stay at
+    # 1 Hz, exactly as the firmware splits them.
+    nmea = [("GGA", 0x00, RATE_HZ), ("GSA", 0x02, RATE_HZ),
+            ("GSV", 0x03, 1), ("RMC", 0x04, RATE_HZ), ("VTG", 0x05, RATE_HZ),
+            ("GST", 0x07, 1), ("ZDA", 0x08, 1)]
+    for name, mid, rate in nmea:
+        step(ser, "CFG-MSG %s rate %d" % (name, rate), CLS_CFG, 0x01,
+             bytes([0xF0, mid, 0, rate, 0, 0, 0, 0]))
     step(ser, "CFG-MSG GLL rate 0", CLS_CFG, 0x01,
          bytes([0xF0, 0x01, 0, 0, 0, 0, 0, 0]))
 

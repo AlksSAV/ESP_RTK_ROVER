@@ -118,6 +118,20 @@
 #define GNSS_UBX_DYNMODEL 3
 #endif
 
+// Navigation and NMEA rate in hertz, the default the receiver is configured
+// with. Every supported receiver can go higher - u-blox through CFG-RATE,
+// ComNav through SET PVTFREQ / SET RTKFREQ plus the per-log ONTIME period,
+// Unicore through the rate argument of each NMEA log - so the value is stored
+// in NVS and edited from the dashboard; this is only what a fresh unit gets.
+//
+// 1 Hz is the honest default: it is what a pole standing on a point needs, it
+// keeps the UART at a few kilobits, and it is what every supported receiver
+// does out of the box. Raising it is a deliberate act in the dashboard, not
+// something a boot should change on its own.
+#ifndef GNSS_RATE_HZ
+#define GNSS_RATE_HZ 1
+#endif
+
 // Per-message settle time during UBX init. The receiver answers ACK/NAK in
 // milliseconds; the window is generous because a flash write (CFG-CFG) is slow.
 #ifndef GNSS_UBX_WAIT_MS

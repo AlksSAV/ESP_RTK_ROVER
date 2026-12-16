@@ -349,6 +349,16 @@
     </div>
     <div class="form-row">
       <label>Receiver port<input type="text" id="gnssPort" placeholder="auto (COM3 / COM1)"></label>
+      <label>Rate
+        <select id="gnssRate">
+          <option value="1">1 Hz</option>
+          <option value="2">2 Hz</option>
+          <option value="5">5 Hz</option>
+          <option value="10">10 Hz</option>
+        </select>
+      </label>
+    </div>
+    <div class="form-row">
       <label>UM982 baseline (cm)<input type="number" id="gnssBaseline" value="0" min="0" max="65535"></label>
       <label>Pole length (cm)<input type="number" id="gnssPoleLen" value="0" min="0" max="65535" placeholder="0 = off"></label>
     </div>
@@ -1176,6 +1186,7 @@ async function loadGnssSettings() {
     $('gnssBaseline').value = s.baselineCm;
     $('gnssPoleLen').value = s.poleLenCm;
     S.poleLenCm = s.poleLenCm;
+    if (s.rateHz) $('gnssRate').value = String(s.rateHz);
     $('gnssStatus').textContent = 'Stored settings are applied at boot';
   } catch (e) {}
 }
@@ -1187,6 +1198,7 @@ $('btnSaveGnss').addEventListener('click', async () => {
     port: $('gnssPort').value,
     baselineCm: $('gnssBaseline').value,
     poleLenCm: $('gnssPoleLen').value,
+    rateHz: $('gnssRate').value,
   });
   try {
     await fetch('/api/gnss', { method: 'POST', body });

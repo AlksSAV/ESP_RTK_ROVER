@@ -6,12 +6,16 @@ Reports accepted / rejected / silent per command and the resulting verdict.
 
 Nothing is persisted unless SAVECONFIG lands, and that is reported explicitly.
 
-Usage: python tools/replay_boot.py COM13 [COM3]
+Usage: python tools/replay_boot.py COM13 [COM3] [RATE]
 
 The second argument is the receiver port the ESP32 is wired to (GNSS_CMD_PORT,
 COM3 by default). The adapter usually sits on a different port, and commands
 that name a port reach it remotely - which is exactly the mismatch that left
 the rover configuring COM1 while the ESP32 listened on COM3.
+
+The third argument is the NMEA rate in hertz (1, 2, 5 or 10) and defaults to 1,
+the same as a fresh unit. It sets SET PVTFREQ / SET RTKFREQ and the ONTIME
+period of GGA, GSA, RMC and VTG; GSV, GST and ZDA stay at 1 Hz.
 """
 import sys
 import time
@@ -22,8 +26,11 @@ BAUD = 115200
 WAIT_MS = 0.6  # GNSS_CMD_WAIT_MS
 
 
-def commands(port):
+def commands(port, rate=1):
     # (command, expect_reply, max_retries) - keep in sync with src/gnss_init.cpp
+    # `rate` is the NMEA rate in hertz; the log period it turns into is the same
+    # table the firmware uses (gnssRatePeriod in src/gnss_settings.cpp).
+    period = {1: "1", 2: "0.5", 5: "0.2", 10: "0.1"}[rate]
     return [
         ("UNLOGALL " + port, True, 2),
         ("UNLOGALL COM2", False, 1),
@@ -31,14 +38,16 @@ def commands(port):
         ("FIX NONE", True, 1),
         ("SET APPSCENE Survey", True, 2),
         ("UNLOCKOUTALL", True, 1),
+        ("SET PVTFREQ %dHz" % rate, True, 1),
+        ("SET RTKFREQ %dHz" % rate, True, 1),
         ("RTKSOURCE RTCMV3 ANY", True, 1),
         ("SET SIGNAL SBAS OFF", True, 1),
-        ("LOG %s GPGGA ONTIME 1" % port, True, 1),
+        ("LOG %s GPGGA ONTIME %s" % (port, period), True, 1),
         ("LOG %s GPGST ONTIME 1" % port, True, 1),
-        ("LOG %s GPGSA ONTIME 1" % port, True, 1),
+        ("LOG %s GPGSA ONTIME %s" % (port, period), True, 1),
         ("LOG %s GPGSV ONTIME 1" % port, True, 1),
-        ("LOG %s GPRMC ONTIME 1" % port, True, 1),
-        ("LOG %s GPVTG ONTIME 1" % port, True, 1),
+        ("LOG %s GPRMC ONTIME %s" % (port, period), True, 1),
+        ("LOG %s GPVTG ONTIME %s" % (port, period), True, 1),
         ("LOG %s GPZDA ONTIME 1" % port, True, 1),
         ("LOG COMCONFIG", True, 1),
         # USE_PPS is 0 in the firmware by default, so PPSCONTROL is not sent
@@ -87,10 +96,12 @@ def main():
     port = sys.argv[1]
     # The receiver port the ESP32 is wired to (GNSS_CMD_PORT in src/config.h).
     gnss_port = sys.argv[2] if len(sys.argv) > 2 else "COM3"
+    # NMEA rate in hertz: 1 / 2 / 5 / 10, the values the dashboard offers.
+    rate = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 
     ser = serial.Serial(port, BAUD, timeout=0.05)
     print(f"replaying the boot sequence on {port} @{BAUD} 8N1")
-    print(f"receiver port under test: {gnss_port}\n")
+    print(f"receiver port under test: {gnss_port}, NMEA rate {rate} Hz\n")
 
     # preamble, exactly as gnssInit()
     send(ser, "INTERFACEMODE COMPASS COMPASS ON", 1.0)
@@ -106,7 +117,7 @@ def main():
     silent = 0
     rows = []
 
-    for cmd, expect_reply, max_retries in commands(gnss_port):
+    for cmd, expect_reply, max_retries in commands(gnss_port, rate):
         r = NONE
         for _ in range(max_retries):
             r, text = send(ser, cmd, WAIT_MS)

@@ -33,8 +33,8 @@ enum Reply : uint8_t { REPLY_NONE, REPLY_OK, REPLY_REJECTED };
 // Commands that answer "Invalid" are not retried (the receiver is alive and
 // the command is genuinely unsupported), so REJECTED never triggers a retry.
 //
-// A %s in fmt is the receiver port (NVS setting or GNSS_CMD_PORT); commands
-// without it are sent verbatim.
+// A {port} in fmt is the receiver port (NVS setting or GNSS_CMD_PORT), {period}
+// the NMEA rate as a log period; commands without them are sent verbatim.
 struct Cmd {
   const char *fmt;
   bool expectReply;
@@ -48,7 +48,7 @@ struct Cmd {
 // maxRetries=2 on commands that may need a brief settle time (e.g. UNLOGALL
 // clears a log before the next command lands). Most commands get one shot.
 static const Cmd kCommands[] = {
-    {"UNLOGALL %s", true, 2},  // (V3.1 2.2.31)
+    {"UNLOGALL {port}", true, 2},  // (V3.1 2.2.31)
     {"UNLOGALL COM2", false, 1},  // (V3.1 2.2.31) - for legacy boards wired to COM2
     {"UNLOGALL COM3", false, 1},  // (V3.1 2.2.31) - for legacy boards wired to COM3
 
@@ -56,6 +56,15 @@ static const Cmd kCommands[] = {
                             // FIX NONE may not be documented but works on shipped units)
     {"SET APPSCENE Survey", true, 2},  // (V3.1 2.2.24) rover survey mode — replaces RTKDYNAMICS
     {"UNLOCKOUTALL", true, 1},         // (V3.1 2.2.28)
+
+    // Solution rate. The K803 computes at 5 Hz by default (V3.1 2.2.x SET
+    // PVTFREQ), so a 1 Hz rover throws four fifths of its solutions away at the
+    // log stage; asking for the rate here and in each ONTIME below keeps the
+    // two in step. RTKFREQ may not exceed PVTFREQ, and both take the same
+    // values 1/2/5/10 Hz. Like every other setting this has to land before the
+    // port switches to RTCM auto-detect at the end of the sequence.
+    {"SET PVTFREQ {rate}Hz", true, 1},
+    {"SET RTKFREQ {rate}Hz", true, 1},
 
     // Filter RTCM by base station ID. "ANY" lets all RTCM3 frames through the
     // RTK engine; without it a station-specific ID silently discards corrections
@@ -76,13 +85,18 @@ static const Cmd kCommands[] = {
     // (GNSS/INS integrated) instead of an honest 4 (RTK FIXED), which a GIS app
     // accepts as a valid fix. See COMMANDS.md -> IMU / Dead-reckoning (not used).
 
-    {"LOG %s GPGGA ONTIME 1", true, 1},
-    {"LOG %s GPGST ONTIME 1", true, 1},
-    {"LOG %s GPGSA ONTIME 1", true, 1},
-    {"LOG %s GPGSV ONTIME 1", true, 1},
-    {"LOG %s GPRMC ONTIME 1", true, 1},
-    {"LOG %s GPVTG ONTIME 1", true, 1},
-    {"LOG %s GPZDA ONTIME 1", true, 1},
+    // The four sentences a GIS app reads for the point it is standing on follow
+    // the configured rate; GSV, GST and ZDA stay at 1 Hz. A GSV frame is the
+    // largest thing the receiver emits and every constellation gets its own, so
+    // at 10 Hz it alone would push the UART past half of 115200 for a number
+    // nobody watches that often (V3.1 2.2.14 accepts these periods).
+    {"LOG {port} GPGGA ONTIME {period}", true, 1},
+    {"LOG {port} GPGST ONTIME 1", true, 1},
+    {"LOG {port} GPGSA ONTIME {period}", true, 1},
+    {"LOG {port} GPGSV ONTIME 1", true, 1},
+    {"LOG {port} GPRMC ONTIME {period}", true, 1},
+    {"LOG {port} GPVTG ONTIME {period}", true, 1},
+    {"LOG {port} GPZDA ONTIME 1", true, 1},
 
     {"LOG COMCONFIG", true, 1},  // verify BEFORE the port goes into diff mode
 
@@ -110,7 +124,7 @@ static const Cmd kCommands[] = {
     // (auto) and the receiver then emits no NMEA at all - the bridge comes up
     // and streams nothing. "AUTO NMEA" gives RxType 27 (RTCM auto-detect in)
     // with TxType 40 (NMEA out), which is what a rover needs.
-    {"INTERFACEMODE %s AUTO NMEA ON", false, 1},  // (V3.1 2.2.10)
+    {"INTERFACEMODE {port} AUTO NMEA ON", false, 1},  // (V3.1 2.2.10)
 };
 
 static char resp[1024];  // LOG VERSION can exceed 512 bytes on some firmwares
@@ -194,9 +208,8 @@ bool gnssProbeComNav(HardwareSerial &ser, uint32_t waitMs) {
 }
 
 static void formatCmd(char *out, size_t outLen, const char *fmt,
-                      const char *port) {
-  if (strstr(fmt, "%s")) snprintf(out, outLen, fmt, port);
-  else strlcpy(out, fmt, outLen);
+                      const char *port, uint8_t rateHz) {
+  gnssFormatCmd(out, outLen, fmt, port, rateHz);
 }
 
 GnssInitStatus gnssInitComNav(HardwareSerial &ser, const GnssSettings &cfg,
@@ -207,7 +220,8 @@ GnssInitStatus gnssInitComNav(HardwareSerial &ser, const GnssSettings &cfg,
 
   const char *port = cfg.port[0] ? cfg.port : GNSS_CMD_PORT;
   const uint32_t targetBaud = cfg.baud;
-  DBG("\n[GNSS] ComNav rover init on %s\n", port);
+  const uint8_t rateHz = gnssRateSanitize(cfg.rateHz);
+  DBG("\n[GNSS] ComNav rover init on %s at %u Hz\n", port, (unsigned)rateHz);
 
   uint32_t current = foundBaud;
   if (!current) {
@@ -276,7 +290,7 @@ GnssInitStatus gnssInitComNav(HardwareSerial &ser, const GnssSettings &cfg,
   for (size_t i = 0; i < sizeof(kCommands) / sizeof(kCommands[0]); ++i) {
     const Cmd &cmd = kCommands[i];
     char line[96];
-    formatCmd(line, sizeof(line), cmd.fmt, port);
+    formatCmd(line, sizeof(line), cmd.fmt, port, rateHz);
 
     // Only silence is retried. A command answered "Invalid" proves the UART is
     // alive - the receiver parses ASCII but does not support this command, so
@@ -312,8 +326,8 @@ GnssInitStatus gnssInitComNav(HardwareSerial &ser, const GnssSettings &cfg,
     st.result = GNSS_INIT_WARN;
     DBG("[GNSS] init done with %u REJECTED command(s)\n", st.rejected);
   } else {
-    DBG("[GNSS] init done - %s is in RTCM auto-detect mode at %lu baud\n",
-        port, (unsigned long)st.baud);
+    DBG("[GNSS] init done - %s is in RTCM auto-detect mode at %lu baud, %u Hz\n",
+        port, (unsigned long)st.baud, (unsigned)rateHz);
   }
   if (st.noReply && st.result != GNSS_INIT_NO_REPLY)
     DBG("[GNSS] %u command(s) got no reply\n", st.noReply);

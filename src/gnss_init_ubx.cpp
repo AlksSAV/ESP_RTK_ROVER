@@ -307,7 +307,9 @@ bool setDynModel(HardwareSerial &ser, uint8_t dynModel) {
 }
 
 // CFG-MSG (8-byte form): class, id, rateDDC, rateUART1, rateUART2, rateUSB,
-// rateSPI, reserved. The 3-byte port-mask form is NAKed by F9P.
+// rateSPI, reserved. The 3-byte port-mask form is NAKed by F9P. rateUART1 is a
+// message rate in solutions per second, so it can never exceed the navigation
+// rate set by CFG-RATE.
 bool setMsgRate(HardwareSerial &ser, uint8_t cls, uint8_t id, uint8_t uart1) {
   const uint8_t p[8] = {cls, id, 0, uart1, 0, 0, 0, 0};
   return ubxCommand(ser, CLS_CFG, 0x01, p, sizeof(p)) == CMD_ACK;
@@ -384,13 +386,25 @@ bool saveConfig(HardwareSerial &ser) {
 
 // NMEA sentences the phone side expects. GLL is not read by any GIS app here
 // and only eats UART bandwidth, so it is turned off.
-constexpr uint8_t kNmeaOn[] = {0x00,  // GGA
-                               0x02,  // GSA
-                               0x03,  // GSV
-                               0x04,  // RMC
-                               0x05,  // VTG
-                               0x07,  // GST
-                               0x08}; // ZDA
+//
+// `followsRate` marks the sentences that carry the position and motion a GIS
+// app plots while the rover moves: those go out at the configured rate. GSV is
+// the largest frame the receiver emits and it is duplicated per constellation,
+// so it stays at 1 Hz - at 10 Hz it alone would crowd the UART - and so do GST
+// and ZDA, which nothing polls that often.
+struct NmeaMsg {
+  uint8_t id;
+  bool followsRate;
+};
+constexpr NmeaMsg kNmeaOn[] = {
+    {0x00, true},   // GGA
+    {0x02, true},   // GSA
+    {0x03, false},  // GSV
+    {0x04, true},   // RMC
+    {0x05, true},   // VTG
+    {0x07, false},  // GST
+    {0x08, false},  // ZDA
+};
 constexpr uint8_t kNmeaGll = 0x01;
 
 // ---- configuration by key (HPG 2.x: X20P) ----------------------------------
@@ -498,6 +512,10 @@ constexpr uint32_t kNmeaKeysUart1[] = {
     0x209100d9,  // ZDA
     0x209100ca,  // GLL - kept off
 };
+// The rate each of those keys is asked for: the sentences kNmeaOn marks as
+// following the configured rate, the rest at 1 Hz, and GLL off. Same order.
+constexpr bool kNmeaFollowsRate[] = {true, true, false, true, true, false,
+                                     false, false};
 
 // CFG-TP (6.9.26). X20P exposes TP2 keys only - there is no TP1 in HPG 2.10.
 #if USE_PPS
@@ -538,10 +556,10 @@ bool setBaudValset(HardwareSerial &ser, uint32_t baud) {
   return false;
 }
 
-// 1 Hz, GPS time base, dynamic model for a carried pole.
-bool setRateDynValset(HardwareSerial &ser) {
+// The configured rate, GPS time base, dynamic model for a carried pole.
+bool setRateDynValset(HardwareSerial &ser, uint8_t rateHz) {
   const KV kv[] = {
-      {K_RATE_MEAS, 1000},
+      {K_RATE_MEAS, gnssRateMeasureMs(rateHz)},
       {K_RATE_NAV, 1},
       {K_RATE_TIMEREF, 1},  // GPS
       {K_NAVSPG_DYNMODEL, GNSS_UBX_DYNMODEL},
@@ -550,14 +568,16 @@ bool setRateDynValset(HardwareSerial &ser) {
                     "VALSET RATE/NAV");
 }
 
-// One batch sets all eight NMEA rates: the seven the phone needs to 1 Hz and
-// GLL to 0, which also clears a GLL left on by an earlier configuration.
-bool setNmeaValset(HardwareSerial &ser) {
+// One batch sets all eight NMEA rates: the seven the phone needs, each at the
+// configured rate or at 1 Hz (see kNmeaFollowsRate), and GLL to 0, which also
+// clears a GLL left on by an earlier configuration.
+bool setNmeaValset(HardwareSerial &ser, uint8_t rateHz) {
   const size_t n = sizeof(kNmeaKeysUart1) / sizeof(kNmeaKeysUart1[0]);
   KV kv[8];
   for (size_t i = 0; i < n; ++i) {
     kv[i].key = kNmeaKeysUart1[i];
-    kv[i].val = (i + 1 < n) ? 1 : 0;  // last entry is GLL
+    kv[i].val = (i + 1 == n) ? 0
+                : kNmeaFollowsRate[i] ? gnssRatePerSec(rateHz) : 1;
   }
   return valsetKeys(ser, kLayersAll, kv, n, "VALSET NMEA");
 }
@@ -633,7 +653,8 @@ GnssInitStatus gnssInitUbx(HardwareSerial &ser, const GnssSettings &cfg,
   st.proto = GNSS_PROTO_UBX;
 
   const uint32_t targetBaud = cfg.baud;
-  DBG("\n[GNSS] u-blox rover init (UBX)\n");
+  const uint8_t rateHz = gnssRateSanitize(cfg.rateHz);
+  DBG("\n[GNSS] u-blox rover init (UBX) at %u Hz\n", (unsigned)rateHz);
 
   // ---- 1. find the receiver -------------------------------------------------
   // u-blox units turn up at 38400 from the factory, at 115200 after an earlier
@@ -730,11 +751,13 @@ GnssInitStatus gnssInitUbx(HardwareSerial &ser, const GnssSettings &cfg,
     ubxPing(ser, GNSS_UBX_PROBE_MS, true);
 
     // ---- 4. rover configuration --------------------------------------------
-    if (!setRate(ser, 1000)) ++st.rejected;  // 1 Hz
+    if (!setRate(ser, gnssRateMeasureMs(rateHz))) ++st.rejected;
     if (!setDynModel(ser, GNSS_UBX_DYNMODEL)) ++st.rejected;
 
     for (size_t i = 0; i < sizeof(kNmeaOn); ++i)
-      if (!setMsgRate(ser, 0xF0, kNmeaOn[i], 1)) ++st.rejected;
+      if (!setMsgRate(ser, 0xF0, kNmeaOn[i].id,
+                      kNmeaOn[i].followsRate ? gnssRatePerSec(rateHz) : 1))
+        ++st.rejected;
     if (!setMsgRate(ser, 0xF0, kNmeaGll, 0)) ++st.rejected;
 
 #if USE_PPS
@@ -774,8 +797,8 @@ GnssInitStatus gnssInitUbx(HardwareSerial &ser, const GnssSettings &cfg,
     ubxPing(ser, GNSS_UBX_PROBE_MS, true);
 
     // ---- 4. rover configuration --------------------------------------------
-    if (!setRateDynValset(ser)) ++st.rejected;
-    if (!setNmeaValset(ser)) ++st.rejected;
+    if (!setRateDynValset(ser, rateHz)) ++st.rejected;
+    if (!setNmeaValset(ser, rateHz)) ++st.rejected;
 #if USE_PPS
     if (!setTimePulseValset(ser)) ++st.rejected;
 #endif
@@ -792,8 +815,8 @@ GnssInitStatus gnssInitUbx(HardwareSerial &ser, const GnssSettings &cfg,
     st.result = GNSS_INIT_WARN;
     DBG("[GNSS] init done with %u rejected message(s)\n", st.rejected);
   } else {
-    DBG("[GNSS] init done - u-blox is a 1 Hz RTK rover at %lu baud\n",
-        (unsigned long)st.baud);
+    DBG("[GNSS] init done - u-blox is a %u Hz RTK rover at %lu baud\n",
+        (unsigned)rateHz, (unsigned long)st.baud);
   }
 
   return st;

@@ -56,7 +56,10 @@ enum CmdTarget : uint8_t { TGT_ANY, TGT_UM980, TGT_UM982 };
 // genuinely unsupported, so REJECTED never triggers a retry.
 // retryDelayMs — extra settle time before a retry: the flash write behind
 // SAVECONFIG leaves the unit busy for a moment (field).
-// fmt — %s is the receiver port, %u the UM982 baseline length.
+// fmt — {port} is the receiver port, {period} the NMEA log period in seconds
+// ("1" / "0.5" / "0.2" / "0.1"), {rate} the same rate in hertz. The length
+// placeholder is %u, the only %-format left: CONFIG HEADING LENGTH takes a
+// bare centimetre count and never shares a command with the other two.
 struct Cmd {
   const char *fmt;
   bool expectReply;
@@ -94,28 +97,37 @@ static const Cmd kCommands[] = {
     // it is the one measured on a shipped unit (field).
     {"MODE ROVER", true, 1, 0, TGT_UM980, false},
 
-    // 1 Hz NMEA. The short form is the UM980 one: "<message> [COMn] <rate>",
-    // e.g. "GPGGA COM2 1" (manual 7.2.x). Each sentence is emitted for every
-    // constellation the receiver tracks - GGA comes out as $GNGGA, GSV as a
-    // $GPGSV/$GLGSV/... family - so one command per sentence type is enough.
-    {"GPGGA %s 1", true, 1, 0, TGT_ANY, false},
-    {"GPRMC %s 1", true, 1, 0, TGT_ANY, false},
-    {"GPGSV %s 1", true, 1, 0, TGT_ANY, false},
-    {"GPGST %s 1", true, 1, 0, TGT_ANY, false},
-    {"GPGSA %s 1", true, 1, 0, TGT_ANY, false},
-    {"GPVTG %s 1", true, 1, 0, TGT_ANY, false},
-    {"GPZDA %s 1", true, 1, 0, TGT_ANY, false},
+    // NMEA at the configured rate. The short form is the UM980 one:
+    // "<message> [COMn] <rate>", e.g. "GPGGA COM2 1" (manual 7.2.x). The rate
+    // is a period in seconds - 0.5 for 2 Hz, 0.2 for 5 Hz, 0.1 for 10 Hz
+    // (manual 7.3) - and each sentence is emitted for every constellation the
+    // receiver tracks (GGA comes out as $GNGGA, GSV as a $GPGSV/$GLGSV/...
+    // family), so one command per sentence type is enough.
+    //
+    // GGA, RMC, GSA and VTG follow the configured rate: they are what a GIS
+    // app reads for the moving point. GSV, GST and ZDA stay at 1 Hz, because
+    // GSV is the largest frame the receiver emits and it is duplicated per
+    // constellation - at 10 Hz it alone would crowd the UART.
+    {"GPGGA {port} {period}", true, 1, 0, TGT_ANY, false},
+    {"GPRMC {port} {period}", true, 1, 0, TGT_ANY, false},
+    {"GPGSV {port} 1", true, 1, 0, TGT_ANY, false},
+    {"GPGST {port} 1", true, 1, 0, TGT_ANY, false},
+    {"GPGSA {port} {period}", true, 1, 0, TGT_ANY, false},
+    {"GPVTG {port} {period}", true, 1, 0, TGT_ANY, false},
+    {"GPZDA {port} 1", true, 1, 0, TGT_ANY, false},
 
     // True heading of the ANT1 -> ANT2 baseline. THS is the standard NMEA
     // sentence for it - it replaced HDT in NMEA 0183 4.10 (manual 7.2.10) - so
     // an app that knows heading can read it without a proprietary log.
-    // UM982 only: a UM980 rejects the sentence.
-    {"GPTHS %s 1", true, 1, 0, TGT_UM982, false},
+    // UM982 only: a UM980 rejects the sentence. Both follow the configured
+    // rate: a heading that lags the position is worse than none on a moving
+    // platform.
+    {"GPTHS {port} {period}", true, 1, 0, TGT_UM982, false},
 
     // Heading, pitch and roll in one sentence (manual 7.4.9). Not standard
     // NMEA, and no GIS app parses it - it is what the dashboard reads for the
     // tilt. UM982 only.
-    {"GPHPR %s 1", true, 1, 0, TGT_UM982, false},
+    {"GPHPR {port} {period}", true, 1, 0, TGT_UM982, false},
 
 #if USE_PPS
     // 1 Hz, 100 ms high, rising edge, GPS time base (manual 4.30). A unit
@@ -188,12 +200,12 @@ static bool probeAlive(HardwareSerial &ser, uint32_t waitMs) {
   return sendCmd(ser, "VERSION", waitMs) != REPLY_NONE;
 }
 
-// Expand one command. %s is the receiver port, %u the UM982 baseline length.
+// Expand one command. {port} is the receiver port, {period} / {rate} the
+// configured NMEA rate, %u the UM982 baseline length.
 static void formatCmd(char *out, size_t outLen, const char *fmt,
-                      const char *port, uint16_t baselineCm) {
-  if (strstr(fmt, "%s")) snprintf(out, outLen, fmt, port);
-  else if (strstr(fmt, "%u")) snprintf(out, outLen, fmt, (unsigned)baselineCm);
-  else strlcpy(out, fmt, outLen);
+                      const char *port, uint16_t baselineCm, uint8_t rateHz) {
+  if (strstr(fmt, "%u")) snprintf(out, outLen, fmt, (unsigned)baselineCm);
+  else gnssFormatCmd(out, outLen, fmt, port, rateHz);
 }
 
 }  // namespace
@@ -234,6 +246,7 @@ GnssInitStatus gnssInitUnicore(HardwareSerial &ser, const GnssSettings &cfg,
 
   const char *port = cfg.port[0] ? cfg.port : GNSS_UM980_PORT;
   const uint32_t targetBaud = cfg.baud;
+  const uint8_t rateHz = gnssRateSanitize(cfg.rateHz);
 
   // ---- 1. find the receiver -------------------------------------------------
   // A UM980 turns up at 115200 after RESET (manual 1.1: RESET restores the baud
@@ -319,7 +332,7 @@ GnssInitStatus gnssInitUnicore(HardwareSerial &ser, const GnssSettings &cfg,
     if (cmd.usesBaseline && cfg.baselineCm == 0) continue;
 
     char line[96];
-    formatCmd(line, sizeof(line), cmd.fmt, port, cfg.baselineCm);
+    formatCmd(line, sizeof(line), cmd.fmt, port, cfg.baselineCm, rateHz);
 
     // Only silence is retried. A command answered with a parse error proves the
     // UART is alive - the receiver parses ASCII but does not support this
@@ -348,8 +361,8 @@ GnssInitStatus gnssInitUnicore(HardwareSerial &ser, const GnssSettings &cfg,
     st.result = GNSS_INIT_WARN;
     DBG("[GNSS] init done with %u REJECTED command(s)\n", st.rejected);
   } else {
-    DBG("[GNSS] init done - %s is a 1 Hz RTK rover on %s at %lu baud\n", model,
-        port, (unsigned long)st.baud);
+    DBG("[GNSS] init done - %s is a %u Hz RTK rover on %s at %lu baud\n", model,
+        (unsigned)rateHz, port, (unsigned long)st.baud);
   }
   if (st.noReply && st.result != GNSS_INIT_NO_REPLY)
     DBG("[GNSS] %u command(s) got no reply\n", st.noReply);

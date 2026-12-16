@@ -67,8 +67,13 @@ If `LOG VERSION` answers, the link works. Then check that the firmware's own con
 sequence actually lands:
 
 ```powershell
-python tools/replay_boot.py COM13
+python tools/replay_boot.py COM13 [COM3] [RATE]
 ```
+
+The second argument is the receiver port the ESP32 is wired to, the third the NMEA rate in hertz
+(`1`, `2`, `5` or `10`, default `1`) — it sets `SET PVTFREQ` / `SET RTKFREQ` and the `ONTIME`
+period of GGA, GSA, RMC and VTG, so a rate the build refuses shows up here as `REJECTED` before
+anything is flashed.
 
 `VERDICT: OK` means every command was accepted. `WARN` means some command came back
 `Error! Invalid key word!` — the link is fine, that command is not supported by this build.
@@ -127,8 +132,13 @@ be verified before it is wired to the ESP32. Target firmware HPG 1.51 (PROTVER 2
 ```powershell
 python tools/ubx_probe.py COM25          # who is on this port, at what baud
 python tools/ubx_init_check.py COM25     # does the firmware's own sequence land?
+python tools/ubx_init_check.py COM25 10  # ... at 10 Hz instead of 1 Hz
 python tools/ubx_diag.py COM25           # is the antenna powered and heard?
 ```
+
+`ubx_init_check.py` takes the NMEA rate as a second argument (`1`, `2`, `5` or `10`, default `1`):
+it sets `CFG-RATE` and the `CFG-MSG` rate of GGA, GSA, RMC and VTG, leaving GSV and GST at 1 Hz —
+the same split the firmware uses.
 
 `ubx_init_check.py` is what found the two faults a healthy receiver hides: RTCM3 is protocol bit
 `0x20`, not `0x0004` (that one is RTCM2), and a `CFG-PRT` was skipped whenever the baud already

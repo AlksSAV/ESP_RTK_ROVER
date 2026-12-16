@@ -94,7 +94,8 @@ static void handleGetGnss() {
   json += "\"baud\":" + String((unsigned long)s.baud) + ",";
   json += "\"port\":\"" + jsonEscape(s.port) + "\",";
   json += "\"baselineCm\":" + String(s.baselineCm) + ",";
-  json += "\"poleLenCm\":" + String(s.poleLenCm);
+  json += "\"poleLenCm\":" + String(s.poleLenCm) + ",";
+  json += "\"rateHz\":" + String((unsigned)s.rateHz);
   json += "}";
   httpServer.send(200, "application/json", json);
 }
@@ -126,12 +127,19 @@ static void handlePostGnss() {
     const long pole = httpServer.arg("poleLenCm").toInt();
     if (pole >= 0 && pole <= 65535) s.poleLenCm = (uint16_t)pole;
   }
+  if (httpServer.hasArg("rateHz")) {
+    // Anything outside the supported set is snapped to the nearest one rather
+    // than refused: the field is a select in the dashboard, but a stale or
+    // hand-written request must not leave the rover at a rate it cannot do.
+    const long rate = httpServer.arg("rateHz").toInt();
+    s.rateHz = gnssRateSanitize((uint8_t)rate);
+  }
 
   gnssSaveSettings(&s);
-  DBG("[GNSS] settings saved: proto=%u baud=%lu port=%s base=%u pole=%u\n",
+  DBG("[GNSS] settings saved: proto=%u baud=%lu port=%s base=%u pole=%u rate=%u\n",
       (unsigned)s.proto, (unsigned long)s.baud,
       s.port[0] ? s.port : "default", (unsigned)s.baselineCm,
-      (unsigned)s.poleLenCm);
+      (unsigned)s.poleLenCm, (unsigned)s.rateHz);
   httpServer.send(200, "application/json", "{\"ok\":true}");
 }
 

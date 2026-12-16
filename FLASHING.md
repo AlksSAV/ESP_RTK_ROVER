@@ -333,8 +333,8 @@ correction path. This is configured **after flashing**, through the dashboard.
 Settings are stored in flash (NVS) and survive reboots. The client reconnects automatically if
 the caster drops the connection.
 
-> ⚠️ **The NTRIP card only appears when the dashboard is served by the rover itself**
-> (`http://192.168.4.1/`). Opening the HTML file from disk does not show it.
+> ⚠️ **The NTRIP tab only appears when the dashboard is served by the rover itself**
+> (`http://192.168.4.1/`). Opening the HTML file from disk leaves the tab with a note saying so.
 
 ---
 

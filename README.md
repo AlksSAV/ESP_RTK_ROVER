@@ -150,19 +150,27 @@ sits in front defines what "0°" means. Mount the pair the same way every time a
 
 ### Receiver settings live in NVS
 
-The protocol, the target baud, the receiver port, the UM982 baseline and the pole length are
-stored in flash and edited from the dashboard (**Receiver** card at `http://192.168.4.1/`) — no
-reflash needed.
+The protocol, the target baud, the receiver port, the NMEA rate, the UM982 baseline and the pole
+length are stored in flash and edited from the dashboard (**Receiver** tab at
+`http://192.168.4.1/`) — no reflash needed.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | Protocol | `Auto-detect` | Force one protocol instead of probing, e.g. when a board is wired to a known receiver |
 | UART baud | `115200` | The rate the receiver is configured to. The boot scan still finds it at any other rate and moves it here |
 | Receiver port | family default | `COM3` for a ComNav, `COM1` for a Unicore. Every log command names it, so a wrong value means commands that are accepted but configure a port nothing listens to. Empty = the family default |
+| Rate | `1 Hz` | Navigation and NMEA rate: `1`, `2`, `5` or `10` Hz. GGA, GSA, RMC and VTG follow it; GSV, GST and ZDA stay at 1 Hz, because a GSV frame is duplicated per constellation and at 10 Hz it alone would crowd the UART |
 | UM982 baseline (cm) | `0` | Measured distance between the two antenna phase centres. `0` lets the receiver measure it itself |
 | Pole length (cm) | `0` | UM982 tilt compensation: the distance from the ANT1 phase centre down the pole to the ground point. `0` turns the recomputation off |
 
-Settings are applied on the next boot; the boot log prints what was detected and at which baud.
+Settings are applied on the next boot; the boot log prints what was detected, at which baud and at
+which rate.
+
+How the rate reaches each receiver: a u-blox gets `CFG-RATE` / `CFG-RATE-MEAS` in milliseconds plus
+a `CFG-MSG` / `CFG-MSGOUT` rate per sentence; a ComNav gets `SET PVTFREQ` / `SET RTKFREQ` — which
+it computes at 5 Hz by default, so a 1 Hz rover was discarding four fifths of its solutions — and
+an `ONTIME` period per log; a Unicore gets the period as the rate argument of every NMEA log
+(`0.5` / `0.2` / `0.1`).
 
 ---
 
@@ -223,11 +231,12 @@ When the UM982's two antennas are mounted along the pole (ANT1 on top) and a pol
 a **Pole base** card recomputes the antenna position onto the ground point from the attitude —
 tilt compensation.
 If the receiver is asked for `LOG COM3 BESTPOSA ONTIME 1` (`COM3` being the receiver port the
-ESP32 sits on — the **Receiver** card setting), the dashboard also shows the engine's own verdict —
+ESP32 sits on — the **Receiver** tab setting), the dashboard also shows the engine's own verdict —
 Pos type (`SINGLE` / `PSRDIFF` / `NARROW_FLOAT` / `NARROW_INT`) and σ straight from the RTK engine.
-Served by the rover itself it also carries the two settings cards — **Receiver** (protocol, baud,
-port, UM982 baseline, pole length) and **NTRIP**. Nothing is uploaded anywhere — your position stays
-in your browser.
+Served by the rover itself the dashboard is split into three tabs — **Live** (position, height,
+quality, attitude), **Receiver** (protocol, baud, port, rate, UM982 baseline, pole length, the
+engine verdict and the raw NMEA log) and **NTRIP**. Nothing is uploaded anywhere — your position
+stays in your browser.
 
 <p align="center">
   <img src="media/swmaps-rtk-float.png" width="270" alt="SW Maps on iPhone showing RTK FLOAT 31(23), correction age 1.0 s and the rover position on the map">

@@ -288,5 +288,16 @@ check('engine verdict rendered while its panel is hidden',
   els.get('bestposCard').hidden, false);
 check('engine verdict text', text('bpSoln'), 'RTK FIXED');
 
+// --- 13. the rate selector the receiver tab offers ----------------------
+// The firmware accepts 1, 2, 5 and 10 Hz and snaps anything else, so the
+// markup must not offer a value the boot sequence cannot honour.
+console.log('\n13. receiver rate selector');
+const rateSelect = html.match(/<select id="gnssRate">([\s\S]*?)<\/select>/);
+check('gnssRate select exists', !!rateSelect, true);
+const rateValues = rateSelect
+  ? [...rateSelect[1].matchAll(/value="(\d+)"/g)].map(m => m[1]).join(',')
+  : '';
+check('offered rates', rateValues, '1,2,5,10');
+
 console.log(`\n${checks - failures}/${checks} checks passed`);
 process.exit(failures ? 1 : 0);

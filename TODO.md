@@ -36,8 +36,20 @@
       pinout и двухшаговое подключение в upstream HARDWARE.md).
 - [ ] **PPK / запись сырых наблюдений** — логировать RAWX / ComNav RAW / Unicore raw
       на SD-карту или отдавать потоком по Wi-Fi для постобработки.
-- [ ] **Настраиваемая частота (5–10 Гц) и профили динамики** — сейчас 1 Гц, для
-      движения мало; профили «пеший / авто / лодка» вместо одного `GNSS_UBX_DYNMODEL`.
+- [x] **Настраиваемая частота (1/2/5/10 Гц)** — в NVS и карточке Receiver, применяется
+      на всех четырёх семействах: u-blox F9P (`CFG-RATE` + `CFG-MSG`), X20P (`CFG-RATE-MEAS`
+      + `CFG-MSGOUT`), ComNav (`SET PVTFREQ` / `SET RTKFREQ` + период `ONTIME` у лога),
+      Unicore (период в аргументе `GPGGA COMx 0.2` и т.д.). GGA/GSA/RMC/VTG идут с
+      выбранной частотой, GSV/GST/ZDA остаются на 1 Гц. Реализовано:
+      `gnss_settings.cpp/h` (`rateHz`, `gnssFormatCmd`), `gnss_init*.cpp`, `/api/gnss`,
+      селектор Rate в карточке Receiver. Проверено сборкой и тестом дашборда; на живом
+      приёмнике — `replay_boot.py <port> <gnss_port> 10` / `ubx_init_check.py <port> 10`.
+- [ ] **Профили динамики «пеший / авто / лодка»** — вместо одного `GNSS_UBX_DYNMODEL`.
+      Терминология только u-blox (PORT/PED/AUTOMOT/SEA); у ComNav это `SET APPSCENE`
+      (Survey/Robot/Car/Uav/Air/Space — морского нет), у Unicore `MODE ROVER`
+      (SURVEY/AUTOMOTIVE/UAV), а UM982 в heading-режиме задаёт динамику отдельно
+      (`MODE HEADING2 FIXLENGTH|LOWDYNAMIC|...`). Нужна таблица маппинга по семействам
+      и честная строка в boot log, что реально ушло.
 
 ## Полевые удобства
 

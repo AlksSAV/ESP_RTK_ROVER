@@ -11,7 +11,68 @@ constexpr const char *kNamespace = "gnss";
 
 // A baud value outside this range is a typo or a blank field, not a UART rate.
 bool baudValid(uint32_t baud) { return baud >= 1200 && baud <= 921600; }
+
+// The log period each supported rate asks for, indexed like kGnssRates. ComNav
+// and Unicore both spell their NMEA rate as a period in seconds; ComNav
+// accepts exactly these values for an ONTIME trigger (V3.1 2.2.14).
+const char *const kRatePeriod[] = {"1", "0.5", "0.2", "0.1"};
 }  // namespace
+
+uint8_t gnssRateSanitize(uint8_t rateHz) {
+  for (uint8_t r : kGnssRates)
+    if (r == rateHz) return rateHz;
+  // Nearest supported rate, so 3 lands on 2 and 7 on 5 rather than being
+  // rejected outright - the receiver is configured either way.
+  uint8_t best = kGnssRates[0];
+  for (uint8_t r : kGnssRates)
+    if (abs(r - rateHz) < abs(best - rateHz)) best = r;
+  return best;
+}
+
+const char *gnssRatePeriod(uint8_t rateHz) {
+  for (size_t i = 0; i < sizeof(kGnssRates); ++i)
+    if (kGnssRates[i] == gnssRateSanitize(rateHz)) return kRatePeriod[i];
+  return kRatePeriod[0];
+}
+
+uint16_t gnssRateMeasureMs(uint8_t rateHz) {
+  // CFG-RATE measRate is a period in milliseconds (HPG 2.10 6.9.16).
+  return (uint16_t)(1000u / gnssRateSanitize(rateHz));
+}
+
+uint8_t gnssRatePerSec(uint8_t rateHz) { return gnssRateSanitize(rateHz); }
+
+void gnssFormatCmd(char *out, size_t outLen, const char *fmt,
+                   const char *port, uint8_t rateHz) {
+  size_t o = 0;
+  for (const char *p = fmt; *p; ++p) {
+    if (*p != '{') {
+      if (o + 1 < outLen) out[o++] = *p;
+      continue;
+    }
+    const char *end = strchr(p, '}');
+    if (!end) {
+      if (o + 1 < outLen) out[o++] = *p;
+      continue;
+    }
+    const size_t nameLen = (size_t)(end - p - 1);
+    char value[16];
+    if (nameLen == 4 && strncmp(p + 1, "port", 4) == 0)
+      strlcpy(value, port ? port : "", sizeof(value));
+    else if (nameLen == 4 && strncmp(p + 1, "rate", 4) == 0)
+      snprintf(value, sizeof(value), "%u", (unsigned)gnssRateSanitize(rateHz));
+    else if (nameLen == 6 && strncmp(p + 1, "period", 6) == 0)
+      strlcpy(value, gnssRatePeriod(rateHz), sizeof(value));
+    else
+      snprintf(value, sizeof(value), "%.*s", (int)(nameLen + 2), p);  // keep it
+    size_t vl = strlen(value);
+    if (o + vl >= outLen) break;
+    memcpy(out + o, value, vl);
+    o += vl;
+    p = end;
+  }
+  out[o] = '\0';
+}
 
 void gnssLoadSettings(GnssSettings *out) {
   memset(out, 0, sizeof(*out));
@@ -19,6 +80,7 @@ void gnssLoadSettings(GnssSettings *out) {
   out->baud = GNSS_BAUD;
   out->baselineCm = GNSS_UM982_BASELINE_CM;
   out->poleLenCm = GNSS_POLE_LEN_CM;
+  out->rateHz = GNSS_RATE_HZ;
 
   Preferences prefs;
   if (!prefs.begin(kNamespace, true)) return;
@@ -29,6 +91,7 @@ void gnssLoadSettings(GnssSettings *out) {
   prefs.getString("port", out->port, sizeof(out->port));
   out->baselineCm = prefs.getUShort("base", GNSS_UM982_BASELINE_CM);
   out->poleLenCm = prefs.getUShort("pole", GNSS_POLE_LEN_CM);
+  out->rateHz = gnssRateSanitize(prefs.getUChar("rate", GNSS_RATE_HZ));
 
   prefs.end();
 
@@ -44,6 +107,7 @@ void gnssSaveSettings(const GnssSettings *s) {
   prefs.putString("port", s->port);
   prefs.putUShort("base", s->baselineCm);
   prefs.putUShort("pole", s->poleLenCm);
+  prefs.putUChar("rate", gnssRateSanitize(s->rateHz));
 
   prefs.end();
 }
