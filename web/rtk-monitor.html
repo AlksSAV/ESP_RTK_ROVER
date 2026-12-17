@@ -140,7 +140,7 @@
     letter-spacing: .07em;
   }
   .form-row input[type=text], .form-row input[type=password],
-  .form-row input[type=number], .form-row select {
+  .form-row input[type=number], .form-row select, .form-row input[type=file] {
     font: inherit; padding: 6px 10px; border-radius: 6px;
     border: 1px solid var(--line); background: var(--panel-2); color: var(--ink);
   }
@@ -366,6 +366,21 @@
       <button class="primary" id="btnSaveGnss">Save</button>
     </div>
     <div class="form-status" id="gnssStatus">–</div>
+  </div>
+
+  <div class="card" id="otaCard" hidden>
+    <h2>Firmware update <span class="spacer"></span>
+      <span style="font-weight:400;text-transform:none;letter-spacing:0">Wi-Fi AP · reboots when done</span>
+    </h2>
+    <div class="form-row">
+      <label>Firmware image (.bin)
+        <input type="file" id="otaFile" accept=".bin">
+      </label>
+    </div>
+    <div class="form-row">
+      <button class="primary" id="btnOta">Upload &amp; reboot</button>
+    </div>
+    <div class="form-status" id="otaStatus">–</div>
   </div>
 
   <div class="card" id="bestposCard" hidden>
@@ -1295,6 +1310,50 @@ $('btnSaveGnss').addEventListener('click', async () => {
 });
 
 // --------------------------------------------------------------------------
+// Firmware update - POSTs a PlatformIO firmware.bin to the rover's own HTTP
+// server. The rover writes it into the inactive OTA slot and reboots into it
+// on success; a failed upload leaves the running firmware alone. The card is
+// only shown when the page is served by the rover itself (Wi-Fi AP).
+// --------------------------------------------------------------------------
+$('btnOta').addEventListener('click', () => {
+  const files = $('otaFile').files;
+  const file = files && files[0];
+  if (!file) { $('otaStatus').textContent = 'Choose a firmware .bin first'; return; }
+
+  const form = new FormData();
+  form.append('firmware', file);
+
+  // XMLHttpRequest rather than fetch: only XHR reports upload progress.
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/ota');
+  xhr.upload.onprogress = e => {
+    if (!e.lengthComputable) return;
+    const pct = Math.round(100 * e.loaded / e.total);
+    $('otaStatus').textContent =
+      `Uploading ${pct}% (${e.loaded.toLocaleString()} / ${e.total.toLocaleString()} bytes)`;
+  };
+  xhr.onload = () => {
+    if (xhr.status === 200) {
+      $('otaStatus').textContent =
+        'Uploaded — the rover is rebooting into the new firmware…';
+      $('btnOta').disabled = true;
+      return;
+    }
+    let msg = `HTTP ${xhr.status}`;
+    try {
+      const j = JSON.parse(xhr.responseText);
+      if (j && j.error) msg += `: ${j.error}`;
+    } catch (e) {}
+    $('otaStatus').textContent = 'Update failed — ' + msg;
+  };
+  xhr.onerror = () => {
+    $('otaStatus').textContent = 'Update failed — the link dropped during upload';
+  };
+  $('otaStatus').textContent = 'Uploading 0%';
+  xhr.send(form);
+});
+
+// --------------------------------------------------------------------------
 // Tabs - the live cards, the receiver settings and the NTRIP client are each
 // long enough on their own, and on a phone they used to stack into one very
 // long scroll. The choice lives in the URL hash, so a reload - or a phone that
@@ -1346,6 +1405,7 @@ if (onRoverWifi) {
   $('unsupported').hidden = true;
   $('ntripCard').hidden = false;
   $('receiverCard').hidden = false;
+  $('otaCard').hidden = false;
   loadNtripSettings();
   loadGnssSettings();
   connectWs();

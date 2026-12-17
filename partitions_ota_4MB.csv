@@ -1,0 +1,16 @@
+# Partition table for the 4 MB XIAO ESP32-C6 flash with two OTA slots.
+#
+# Replaces max_app_4MB.csv (a single 3.9 MB factory slot): OTA needs a second
+# application partition to write the new image into, so the app space is split
+# in two. The rover image is ~1.5 MB and each slot is 1.94 MB, which leaves
+# room to grow.
+#
+# On a fresh board (otadata erased) the bootloader starts ota_0. An OTA upload
+# writes the inactive slot and switches the boot partition through otadata;
+# the running firmware keeps working if the upload fails.
+# Name,   Type, SubType, Offset,  Size, Flags
+nvs,      data, nvs,     0x9000,  0x5000,
+otadata,  data, ota,     0xe000,  0x2000,
+app0,     app,  ota_0,   0x10000, 0x1F0000,
+app1,     app,  ota_1,   0x200000,0x1F0000,
+coredump, data, coredump,0x3F0000,0x10000,

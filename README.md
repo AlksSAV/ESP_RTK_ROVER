@@ -37,6 +37,8 @@ The firmware:
 - **speaks BLE** (Nordic UART Service, works on iOS and Android)
 - **can also broadcast a Wi-Fi AP** with a WebSocket that serves the same dashboard in any
   browser (Safari on iPhone included)
+- **updates its firmware over Wi-Fi** — upload a new `firmware.bin` from the dashboard, no
+  USB cable needed
 - **ships a browser dashboard** for live diagnostics
 
 ---
@@ -186,6 +188,10 @@ pio device monitor   # console @ 115200
 The same image works with a ComNav K803, a u-blox F9P / X20P and a Unicore UM980 / UM982 — see
 [Supported receivers](#supported-receivers). Details: **[FLASHING.md](FLASHING.md)**
 
+After the first flash, later updates do not need the cable: the **Receiver** tab of the dashboard
+has a **Firmware update** card that uploads a new `firmware.bin` over the Wi-Fi AP and reboots
+into it. See [FLASHING.md → OTA update over Wi-Fi](FLASHING.md#ota-update-over-wi-fi).
+
 ---
 
 ## Connect your phone
@@ -292,8 +298,10 @@ boot and dispatches to the right initializer, `src/gnss_settings.cpp` holds the 
 `src/gnss_init.cpp` configures the K803, `src/gnss_init_ubx.cpp` configures a u-blox F9P or X20P,
 `src/gnss_init_um980.cpp` a Unicore UM980 or a UM982 in dual-antenna heading mode,
 `src/gnss_fix.cpp` parses GGA and drives the LED, `src/link_ble.cpp` implements the BLE transport,
-`src/link_wifi.cpp` the Wi-Fi AP / WebSocket and the settings API, and `src/ntrip_client.cpp` the
-on-board NTRIP client that fetches corrections from a caster over Wi-Fi STA.
+`src/link_wifi.cpp` the Wi-Fi AP / WebSocket, the settings API and the OTA firmware upload, and
+`src/ntrip_client.cpp` the on-board NTRIP client that fetches corrections from a caster over Wi-Fi
+STA. The partition table (`partitions_ota_4MB.csv`) has two application slots so OTA can write the
+inactive one.
 
 ---
 

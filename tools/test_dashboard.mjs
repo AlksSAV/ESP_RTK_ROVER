@@ -395,5 +395,16 @@ feed(HPR);
 run('render()');
 check('pole card visible with qf 4', els.get('poleCard').hidden, false);
 
+// --- 19. firmware update form is part of the receiver tab ----------------
+// The OTA card is revealed only when the page is served by the rover itself
+// (this harness runs with location.hostname = localhost, so it stays hidden),
+// but the markup and the upload endpoint must be there.
+console.log('\n19. firmware update form');
+check('ota card in markup', html.includes('id="otaCard"'), true);
+check('ota file input', html.includes('id="otaFile"'), true);
+check('ota upload button', html.includes('id="btnOta"'), true);
+check('ota status line', html.includes('id="otaStatus"'), true);
+check('ota endpoint', html.includes("'/api/ota'"), true);
+
 console.log(`\n${checks - failures}/${checks} checks passed`);
 process.exit(failures ? 1 : 0);

@@ -23,6 +23,8 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <WebSocketsServer.h>
+#include <Update.h>
+#include <esp_task_wdt.h>
 
 #include "web_dashboard.h"  // RTK_DASHBOARD[] PROGMEM - generated from web/rtk-monitor.html
 #include "gnss_settings.h"
@@ -200,6 +202,108 @@ static void handlePostSettings() {
 }
 #endif
 
+// ---------------------------------------------------------------------------
+// OTA firmware update
+// ---------------------------------------------------------------------------
+// The dashboard's Receiver tab uploads a PlatformIO firmware.bin as a
+// multipart/form-data file. Update writes it into the inactive OTA slot and
+// activates that slot only after the whole image is written and its magic
+// byte checked, so a failed or truncated upload leaves the running firmware
+// untouched. On success the rover reboots into the new image.
+//
+// The upload runs inside httpServer.handleClient(), i.e. in loopTask, so a
+// ~1.5 MB image blocks the NMEA bridge for the seconds the transfer takes.
+// That is acceptable during a deliberate update - the rover reboots right
+// after it anyway - but the task watchdog has to be fed from the upload
+// callback, or it would reset the board mid-flash.
+//
+// Only multipart is accepted. A POST with any other Content-Type takes
+// WebServer's raw path, which calls the same upload callback with no
+// HTTPUpload behind it - httpServer.upload() would dereference a null
+// pointer, so the Content-Type is checked before touching it.
+static bool otaMultipartSeen = false;  // this POST carried a multipart file
+static bool otaUploadOk = false;
+static String otaUploadError;
+static bool otaRebootPending = false;
+static uint32_t otaRebootAt = 0;
+
+static void otaFeedWatchdog() {
+#if USE_TASK_WDT
+  esp_task_wdt_reset();
+#endif
+}
+
+static bool otaIsMultipart() {
+  return httpServer.header("Content-Type").startsWith("multipart/");
+}
+
+static void handleOtaUpload() {
+  if (!otaIsMultipart()) return;
+  otaMultipartSeen = true;
+
+  HTTPUpload &up = httpServer.upload();
+  otaFeedWatchdog();
+
+  switch (up.status) {
+    case UPLOAD_FILE_START:
+      otaUploadOk = false;
+      otaUploadError = "";
+      DBG("[OTA] upload start: %s\n", up.filename.c_str());
+      if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+        otaUploadError = Update.errorString();
+        DBG("[OTA] begin failed: %s\n", otaUploadError.c_str());
+      }
+      break;
+    case UPLOAD_FILE_WRITE:
+      if (Update.isRunning()) {
+        if (Update.write(up.buf, up.currentSize) != up.currentSize) {
+          otaUploadError = Update.errorString();
+          DBG("[OTA] write failed: %s\n", otaUploadError.c_str());
+          Update.abort();
+        }
+      }
+      break;
+    case UPLOAD_FILE_END:
+      if (Update.isRunning() && Update.end(true)) {
+        otaUploadOk = true;
+        DBG("[OTA] uploaded %u bytes, rebooting\n", (unsigned)up.totalSize);
+      } else {
+        if (otaUploadError.length() == 0) otaUploadError = Update.errorString();
+        DBG("[OTA] end failed: %s\n", otaUploadError.c_str());
+      }
+      break;
+    case UPLOAD_FILE_ABORTED:
+      Update.abort();
+      otaUploadError = "upload aborted";
+      DBG("[OTA] upload aborted\n");
+      break;
+  }
+}
+
+static void handleOtaEnd() {
+  if (!otaMultipartSeen) {
+    httpServer.send(415, "application/json",
+                    "{\"ok\":false,\"error\":\"multipart/form-data required\"}");
+    return;
+  }
+  otaMultipartSeen = false;
+  if (otaUploadOk) {
+    otaUploadOk = false;
+    otaUploadError = "";
+    httpServer.send(200, "application/json", "{\"ok\":true}");
+    // Give the response a moment to leave the socket before the reset.
+    otaRebootPending = true;
+    otaRebootAt = millis() + 500;
+  } else {
+    const char *msg = otaUploadError.length() ? otaUploadError.c_str()
+                                              : "update failed";
+    httpServer.send(500, "application/json",
+                    String("{\"ok\":false,\"error\":\"") + jsonEscape(msg) +
+                        "\"}");
+    otaUploadError = "";
+  }
+}
+
 void linkWiFiBegin() {
   wsDownlink = xStreamBufferCreate(BLE_DOWNLINK_BUF, 1);
 
@@ -229,6 +333,12 @@ void linkWiFiBegin() {
   httpServer.on("/api/gnss", HTTP_GET, handleGetGnss);
   httpServer.on("/api/gnss", HTTP_POST, handlePostGnss);
 
+  // OTA needs the Content-Type header to tell a multipart upload from a raw
+  // POST; WebServer collects only Authorization and ETag by default.
+  static const char *otaHeaders[] = {"Content-Type"};
+  httpServer.collectHeaders(otaHeaders, 1);
+  httpServer.on("/api/ota", HTTP_POST, handleOtaEnd, handleOtaUpload);
+
   // send_P streams from flash in chunks - the page never lands in RAM.
   httpServer.on("/", []() {
     httpServer.send_P(200, "text/html", RTK_DASHBOARD);
@@ -256,6 +366,14 @@ size_t linkWiFiRead(uint8_t *buf, size_t max) {
 void linkWiFiFeed() {
   httpServer.handleClient();
   wsServer.loop();
+
+  // A successful OTA upload reboots here, after the response has had time to
+  // reach the browser, rather than from inside the HTTP handler.
+  if (otaRebootPending && (int32_t)(millis() - otaRebootAt) >= 0) {
+    otaRebootPending = false;
+    DBG("[OTA] rebooting into the new firmware\n");
+    ESP.restart();
+  }
 }
 
 #else  // USE_WIFI_AP == 0 - stubs so the bridge compiles either way

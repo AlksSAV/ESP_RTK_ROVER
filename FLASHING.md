@@ -9,6 +9,7 @@ Two routes, easiest first:
 
 - [PlatformIO (from source)](#1-platformio-from-source)
 - [esptool (manual)](#2-esptool-manual)
+- [OTA update over Wi-Fi](#ota-update-over-wi-fi)
 - [First boot — what a good log looks like](#first-boot--what-a-good-log-looks-like)
 - [Troubleshooting](#troubleshooting)
 
@@ -131,12 +132,17 @@ never leaves the ROM loader.
 esptool --chip esp32c6 --port COM7 --baud 921600 write_flash -z `
   0x0     .pio/build/xiao_esp32c6_ble/bootloader.bin `
   0x8000  .pio/build/xiao_esp32c6_ble/partitions.bin `
+  0xe000  boot_app0.bin `
   0x10000 .pio/build/xiao_esp32c6_ble/firmware.bin
 ```
 
 `boot_app0.bin` ships with the Arduino framework package
-(`~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin`) and is
-only needed for OTA-capable layouts.
+(`~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin`). It is
+the initial `otadata` image: the partition table has two application slots (`ota_0`/`ota_1`),
+and `boot_app0.bin` points the bootloader at the first one. PlatformIO includes it in
+`firmware.factory.bin` automatically; flash it by hand only when writing the pieces yourself.
+`partitions.bin` must be the OTA layout (`partitions_ota_4MB.csv`), or OTA uploads fail with
+`Partition Could Not be Found`.
 
 Erase everything:
 
@@ -149,6 +155,34 @@ esptool --chip esp32c6 --port COM7 erase_flash
 
 If the board does not enumerate, put it into download mode by hand: hold **BOOT (B)**, tap
 **RESET (R)**, release **BOOT**. Some XIAO clones need this every time.
+
+---
+
+## OTA update over Wi-Fi
+
+Once the rover runs firmware built with the OTA partition table (the default), a new
+`firmware.bin` can be uploaded without a USB cable.
+
+1. Build the image with PlatformIO — `pio run` produces
+   `.pio/build/xiao_esp32c6_ble/firmware.bin`.
+2. Connect to the rover's Wi-Fi AP (`ESP32-RTK`, password `12345678`).
+3. Open `http://192.168.4.1/` and go to the **Receiver** tab.
+4. Under **Firmware update** choose the `.bin` file and press **Upload & reboot**.
+
+The browser shows upload progress. On success the rover writes the image into the inactive OTA
+slot, switches the boot partition and reboots into it — the dashboard drops for a few seconds
+while the board restarts. A failed or interrupted upload leaves the running firmware untouched:
+`Update` activates the new slot only after the whole image is written and its header checked.
+
+The same multipart form from the command line:
+
+```bash
+curl -F "firmware=@.pio/build/xiao_esp32c6_ble/firmware.bin" http://192.168.4.1/api/ota
+```
+
+The partition table (`partitions_ota_4MB.csv`) gives each slot 1.94 MB and the image is about
+1.5 MB, so there is room to grow. The OTA upload accepts only `multipart/form-data`; any other
+POST is answered with `415`.
 
 ---
 
