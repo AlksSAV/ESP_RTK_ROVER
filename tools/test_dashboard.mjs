@@ -299,5 +299,70 @@ const rateValues = rateSelect
   : '';
 check('offered rates', rateValues, '1,2,5,10');
 
+// --- 14. GGA ages out after 5 s -----------------------------------------
+// GGA is the stream's heartbeat: after a silence the last RTK FIXED must not
+// stay on the banner, and the position, map link and derived values go with it.
+console.log('\n14. GGA ages out after 5 s');
+reset();
+run('S.gga = null; S.ggaMs = 0; S.dirty = true; render()');
+feed(GGA_FIX);
+run('render()');
+check('fix before', text('fixQuality'), 'RTK FIXED');
+check('position before', text('lat'), '45.26160271');
+check('map link before', els.get('mapLink').href,
+  v => v.startsWith('https://www.google.com/maps?q=45.26160271,38.13065059'));
+run('S.ggaMs = performance.now() - 6000; render()');
+check('fix after 6 s', text('fixQuality'), 'NO DATA');
+check('position cleared', text('lat'), '–');
+check('dms cleared', text('latDms'), '');
+check('map link cleared', els.get('mapLink').href, '#');
+check('altitude cleared', text('alt'), '–');
+check('sats cleared', text('sats'), '–');
+
+// --- 15. NO FIX clears the old position and map link --------------------
+// Even a GGA that still carries coordinates in its fields is not a solution
+// when its quality is 0.
+console.log('\n15. NO FIX clears the old position and map link');
+reset();
+feed(GGA_FIX);
+run('render()');
+check('before', text('fixQuality'), 'RTK FIXED');
+feed(nmea('GPGGA,155507.00,4515.6961628,N,03807.8390353,E,0,00,99.9,4.7351,M,13.724,M,,'));
+run('render()');
+check('fix quality', text('fixQuality'), 'NO FIX');
+check('position cleared', text('lat'), '–');
+check('map link cleared', els.get('mapLink').href, '#');
+check('altitude cleared', text('alt'), '–');
+check('corr age cleared', text('age'), '–');
+check('speed cleared', text('speed'), '–');
+
+// --- 16. a dropped link clears the solution -----------------------------
+console.log('\n16. a dropped link clears the solution');
+reset();
+run('S.gga = null; S.ggaMs = 0; S.dirty = true; render()');
+feed(GGA_FIX);
+run('render()');
+check('before drop', text('fixQuality'), 'RTK FIXED');
+run('onDisconnected()');
+run('render()');
+check('after drop', text('fixQuality'), 'NO DATA');
+check('position cleared', text('lat'), '–');
+check('map link cleared', els.get('mapLink').href, '#');
+check('banner cleared', text('fixSats'), '–');
+
+// --- 17. BESTPOSA NONE clears the position it had -----------------------
+console.log('\n17. BESTPOSA NONE clears the position it had');
+reset();
+run('S.gga = null; S.ggaMs = 0; S.dirty = true; render()');
+feed(BESTPOS_INT);
+run('render()');
+check('before', text('fixQuality'), 'RTK FIXED');
+check('position before', text('lat'), '45.26160271');
+feed(BESTPOS_NONE);
+run('render()');
+check('pos type', text('fixQuality'), 'NONE');
+check('position cleared', text('lat'), '–');
+check('map link cleared', els.get('mapLink').href, '#');
+
 console.log(`\n${checks - failures}/${checks} checks passed`);
 process.exit(failures ? 1 : 0);

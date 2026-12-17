@@ -464,7 +464,7 @@ const $ = id => document.getElementById(id);
 // State
 // --------------------------------------------------------------------------
 const S = {
-  gga: null, gst: null, gsa: null, rmc: null, vtg: null, zda: null,
+  gga: null, ggaMs: 0, gst: null, gsa: null, rmc: null, vtg: null, zda: null,
   bestpos: null, bestposMs: 0,
   ths: null, thsMs: 0, hpr: null, hprMs: 0,
   poleLenCm: 0,
@@ -619,7 +619,11 @@ function handleSentence(line) {
         alt: parseFloat(f[9]), geoid: parseFloat(f[11]),
         age: f[13], base: f[14],
       };
-      S.lastFixMs = performance.now();
+      S.ggaMs = performance.now();
+      // "last fix" is the time of the last real solution, not of any sentence.
+      if (S.gga.quality !== '0' && S.gga.lat !== null && S.gga.lon !== null) {
+        S.lastFixMs = S.ggaMs;
+      }
       break;
 
     case 'GST':
@@ -686,6 +690,22 @@ const n = (v, d, unit) =>
     : v.toFixed(d) + (unit ? `<u>${unit}</u>` : '');
 const html = (id, s) => { $(id).innerHTML = s; };
 
+// A lost solution must not leave its position on screen: the coordinates, the
+// map link and the derived pole base all describe a point that is no longer
+// valid.
+function clearPosition() {
+  $('lat').textContent = '–';
+  $('lon').textContent = '–';
+  $('latDms').textContent = '\u00a0';
+  $('lonDms').textContent = '\u00a0';
+  $('mapLink').href = '#';
+}
+
+// GGA is the stream's heartbeat: if it stops arriving the receiver is silent
+// (link dead, log disabled, receiver reset) and the last fix must age out just
+// like BESTPOSA below.
+const GGA_STALE_MS = 5000;
+
 // BESTPOSA is a snapshot of the engine at one epoch. Once it stops arriving -
 // the log was switched off, the receiver reset, the link dropped - the last
 // verdict keeps describing a fix that no longer exists, so it is dropped and
@@ -750,6 +770,13 @@ function tiltPoint(latDeg, lonDeg, altM, hpr, poleLenCm) {
 }
 
 function render() {
+  if (S.gga && performance.now() - S.ggaMs > GGA_STALE_MS) {
+    // The NMEA stream itself has gone quiet: the companion sentences came from
+    // the same dead stream, so they are dropped together with GGA.
+    S.gga = null; S.ggaMs = 0;
+    S.gst = null; S.gsa = null; S.rmc = null; S.vtg = null; S.zda = null;
+    S.dirty = true;
+  }
   if (S.bestpos && performance.now() - S.bestposMs > BESTPOS_STALE_MS) {
     S.bestpos = null;
     S.dirty = true;
@@ -768,7 +795,16 @@ function render() {
   const g = S.gga;
   const b = S.bestpos;
   // A BESTPOSA with Pos type NONE carries zeros, not a position.
-  const bPos = b && b.soln !== 'NONE' && b.stat === 'SOL_COMPUTED';
+  const bPos = b && b.soln !== 'NONE' && b.stat === 'SOL_COMPUTED'
+    && isFinite(b.lat) && isFinite(b.lon);
+  // A GGA with quality 0 is "no fix" whatever its coordinate fields hold.
+  const gPos = g && g.quality !== '0' && g.lat !== null && g.lon !== null
+    && isFinite(g.lat) && isFinite(g.lon);
+  // The position the cards may show: BESTPOSA when it is present, GGA only as
+  // the fallback. Anything else is a lost solution and clears the fields.
+  const pos = bPos ? { lat: b.lat, lon: b.lon, alt: b.hgt }
+            : (!b && gPos) ? { lat: g.lat, lon: g.lon, alt: g.alt }
+            : null;
 
   // BESTPOSA drives the fix banner when present (Pos type + σ from engine).
   // GGA is the fallback when BESTPOSA is not enabled.
@@ -787,12 +823,14 @@ function render() {
     $('fixAge').textContent = (bPos && isFinite(b.diffAge))
       ? b.diffAge.toFixed(1) + ' s' : '–';
 
-    if (bPos && isFinite(b.lat) && isFinite(b.lon)) {
+    if (bPos) {
       $('lat').textContent = b.lat.toFixed(8);
       $('lon').textContent = b.lon.toFixed(8);
       $('latDms').textContent = toDms(b.lat, 'lat');
       $('lonDms').textContent = toDms(b.lon, 'lon');
       $('mapLink').href = `https://www.google.com/maps?q=${b.lat.toFixed(8)},${b.lon.toFixed(8)}`;
+    } else {
+      clearPosition();
     }
 
     // hgt is height above mean sea level and und is the geoid separation, so
@@ -818,20 +856,22 @@ function render() {
     $('fixBase').textContent = g.base || '–';
     $('fixTime').textContent = toClock(g.time) ? toClock(g.time) + ' UTC' : '–';
 
-    const age = parseFloat(g.age);
+    const age = gPos ? parseFloat(g.age) : NaN;
     $('fixAge').textContent = isFinite(age) ? age.toFixed(1) + ' s' : '–';
 
-    if (g.lat !== null && g.lon !== null) {
+    if (gPos) {
       $('lat').textContent = g.lat.toFixed(8);
       $('lon').textContent = g.lon.toFixed(8);
       $('latDms').textContent = toDms(g.lat, 'lat');
       $('lonDms').textContent = toDms(g.lon, 'lon');
       $('mapLink').href = `https://www.google.com/maps?q=${g.lat.toFixed(8)},${g.lon.toFixed(8)}`;
+    } else {
+      clearPosition();
     }
 
-    html('alt',   n(g.alt, 4, 'm'));
-    html('geoid', n(g.geoid, 3, 'm'));
-    html('hae',   n(g.alt + g.geoid, 4, 'm'));
+    html('alt',   n(gPos ? g.alt : null, 4, 'm'));
+    html('geoid', n(gPos ? g.geoid : null, 3, 'm'));
+    html('hae',   n(gPos ? g.alt + g.geoid : null, 4, 'm'));
     set('sats',   g.sats || '–');
     set('hdop',   g.hdop || '–', parseFloat(g.hdop) > 2 ? 'warn' : '');
     set('base',   g.base || '–');
@@ -840,13 +880,28 @@ function render() {
     // Stale corrections are the usual reason a fixed solution drops to float.
     html('age', isFinite(age) ? age.toFixed(1) + '<u>s</u>' : '–');
     $('age').className = 'v' + (!isFinite(age) ? '' : age > 10 ? ' bad' : age > 5 ? ' warn' : ' ok');
+  } else {
+    // No sentence at all: the link is idle or was dropped. Clear the whole
+    // banner instead of keeping the last verdict and position on screen.
+    $('fixQuality').textContent = 'NO DATA';
+    $('fixBanner').style.setProperty('--q', 'var(--ink-faint)');
+    $('fixSats').textContent = '–';
+    $('fixHdop').textContent = '–';
+    $('fixBase').textContent = '–';
+    $('fixTime').textContent = '–';
+    $('fixAge').textContent = '–';
+    clearPosition();
+    html('alt',   '–');
+    html('geoid', '–');
+    html('hae',   '–');
+    set('sats',   '–');
+    set('hdop',   '–');
+    set('base',   '–');
+    set('utc',    '–');
+    html('age',   '–');
+    $('age').className = 'v';
   }
 
-  if (S.gst) {
-    html('sdLat', n(S.gst.sdLat, 3, 'm'));
-    html('sdLon', n(S.gst.sdLon, 3, 'm'));
-    html('sdAlt', n(S.gst.sdAlt, 3, 'm'));
-  }
   // BESTPOSA σ overrides GST when available (same units, directly from engine).
   // Only with a real solution: without one the σ fields are zeros, which read
   // as a perfect fix instead of no fix.
@@ -854,8 +909,17 @@ function render() {
     html('sdLat', n(b.sdLat, 3, 'm'));
     html('sdLon', n(b.sdLon, 3, 'm'));
     html('sdAlt', n(b.sdHgt, 3, 'm'));
+  } else if (pos && S.gst) {
+    html('sdLat', n(S.gst.sdLat, 3, 'm'));
+    html('sdLon', n(S.gst.sdLon, 3, 'm'));
+    html('sdAlt', n(S.gst.sdAlt, 3, 'm'));
+  } else {
+    html('sdLat', '–');
+    html('sdLon', '–');
+    html('sdAlt', '–');
   }
   if (S.gsa) { set('pdop', S.gsa.pdop || '–'); set('vdop', S.gsa.vdop || '–'); }
+  else { set('pdop', '–'); set('vdop', '–'); }
 
   // BESTPOSA card — show Pos type + σ
   const bpCard = $('bestposCard');
@@ -864,9 +928,15 @@ function render() {
     const [solnLabel] = BESTPOS_TYPE[b.soln] || [b.soln, 'var(--ink-dim)'];
     set('bpSoln', solnLabel);
     set('bpStat', b.stat || '–');
-    set('bpSdLat', (b.sdLat * 1000).toFixed(1) + ' mm');
-    set('bpSdLon', (b.sdLon * 1000).toFixed(1) + ' mm');
-    set('bpSdHgt', (b.sdHgt * 1000).toFixed(1) + ' mm');
+    if (bPos) {
+      set('bpSdLat', (b.sdLat * 1000).toFixed(1) + ' mm');
+      set('bpSdLon', (b.sdLon * 1000).toFixed(1) + ' mm');
+      set('bpSdHgt', (b.sdHgt * 1000).toFixed(1) + ' mm');
+    } else {
+      set('bpSdLat', '–');
+      set('bpSdLon', '–');
+      set('bpSdHgt', '–');
+    }
     html('bpHgt', n(bPos ? b.hgt : null, 4, 'm'));
     html('bpUnd', n(bPos ? b.und : null, 4, 'm'));
     html('bpHae', n(bPos ? b.hgt + b.und : null, 4, 'm'));
@@ -878,15 +948,19 @@ function render() {
     bpCard.hidden = true;
   }
 
-  const kph = S.vtg ? S.vtg.kph : (S.rmc && isFinite(S.rmc.knots) ? S.rmc.knots * 1.852 : null);
+  // Without a solution speed and course are not the rover's motion, they are
+  // the receiver's last guess.
+  const kph = pos ? (S.vtg ? S.vtg.kph : (S.rmc && isFinite(S.rmc.knots) ? S.rmc.knots * 1.852 : null)) : null;
   html('speed', n(kph, 2, 'km/h'));
-  const crs = S.vtg && isFinite(S.vtg.course) ? S.vtg.course : (S.rmc ? S.rmc.course : null);
+  const crs = pos ? (S.vtg && isFinite(S.vtg.course) ? S.vtg.course : (S.rmc ? S.rmc.course : null)) : null;
   html('course', n(crs, 1, '°'));
 
   if (S.zda) set('date', `${S.zda.year}-${S.zda.month}-${S.zda.day}`);
   else if (S.rmc && S.rmc.date && S.rmc.date.length === 6) {
     const d = S.rmc.date;
     set('date', `20${d.slice(4, 6)}-${d.slice(2, 4)}-${d.slice(0, 2)}`);
+  } else {
+    set('date', '–');
   }
 
   // Attitude - a dual-antenna receiver (UM982) is the only thing that sends
@@ -915,9 +989,7 @@ function render() {
   // Pole base - the tilt-compensated ground point. Needs three things: a pole
   // length (set in the Receiver card), a position, and a live attitude from a
   // dual-antenna UM982 ($GNHPR). Roll is not needed - see tiltPoint().
-  const base = bPos && isFinite(b.lat) ? { lat: b.lat, lon: b.lon, alt: b.hgt }
-             : g && g.lat !== null ? { lat: g.lat, lon: g.lon, alt: g.alt }
-             : null;
+  const base = pos ? { lat: pos.lat, lon: pos.lon, alt: pos.alt } : null;
   if (S.poleLenCm > 0 && hpr && isFinite(hpr.pitch) && isFinite(hpr.heading)
       && base && isFinite(base.lat) && isFinite(base.lon) && isFinite(base.alt)) {
     const tp = tiltPoint(base.lat, base.lon, base.alt, hpr, S.poleLenCm);
@@ -959,6 +1031,17 @@ function pushLog(line, bad) {
     ? `<span class="bad">${t}  ${body}   ← checksum</span>`
     : `${t}  ${body}`);
   if (S.lines.length > 400) S.lines.splice(0, S.lines.length - 400);
+}
+
+// A dropped link invalidates everything the last sentences described: the next
+// render() must not keep showing the old solution.
+function clearLiveState() {
+  S.gga = null; S.ggaMs = 0;
+  S.gst = null; S.gsa = null; S.rmc = null; S.vtg = null; S.zda = null;
+  S.bestpos = null; S.bestposMs = 0;
+  S.ths = null; S.thsMs = 0;
+  S.hpr = null; S.hprMs = 0;
+  S.dirty = true;
 }
 
 // --------------------------------------------------------------------------
@@ -1019,10 +1102,7 @@ async function connect() {
 function onDisconnected() {
   txChar = null;
   partial = '';
-  S.bestpos = null;
-  S.ths = null;
-  S.hpr = null;
-  S.dirty = true;
+  clearLiveState();
   setStatus('Disconnected');
   $('btnConnect').textContent = 'Connect';
 }
@@ -1079,10 +1159,7 @@ function connectWs() {
   ws.onclose = () => {
     ws = null;
     partial = '';
-    S.bestpos = null;
-    S.ths = null;
-    S.hpr = null;
-    S.dirty = true;
+    clearLiveState();
     $('btnConnect').textContent = 'Connect';
     if (!wsWanted) { setStatus('Not connected'); return; }
     // A phone drops the socket the moment the page goes to the background,
