@@ -987,10 +987,15 @@ function render() {
   }
 
   // Pole base - the tilt-compensated ground point. Needs three things: a pole
-  // length (set in the Receiver card), a position, and a live attitude from a
-  // dual-antenna UM982 ($GNHPR). Roll is not needed - see tiltPoint().
+  // length (set in the Receiver card), a valid position, and a valid attitude
+  // from a dual-antenna UM982 ($GNHPR). Roll is not needed - see tiltPoint().
+  // The heading engine's own verdict decides whether the attitude can be
+  // trusted: qf 0 is "invalid" and an empty field means no verdict, so a pole
+  // base built from either would be a guess, not a measurement.
   const base = pos ? { lat: pos.lat, lon: pos.lon, alt: pos.alt } : null;
-  if (S.poleLenCm > 0 && hpr && isFinite(hpr.pitch) && isFinite(hpr.heading)
+  const attitudeValid = hpr && isFinite(hpr.pitch) && isFinite(hpr.heading)
+    && hpr.qf && hpr.qf !== '0';
+  if (S.poleLenCm > 0 && attitudeValid
       && base && isFinite(base.lat) && isFinite(base.lon) && isFinite(base.alt)) {
     const tp = tiltPoint(base.lat, base.lon, base.alt, hpr, S.poleLenCm);
     $('poleCard').hidden = false;

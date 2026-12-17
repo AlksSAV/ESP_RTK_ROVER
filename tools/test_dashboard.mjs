@@ -364,5 +364,36 @@ check('pos type', text('fixQuality'), 'NONE');
 check('position cleared', text('lat'), '–');
 check('map link cleared', els.get('mapLink').href, '#');
 
+// --- 18. an invalid heading verdict does not produce a pole base --------
+// $GNHPR qf is the heading engine's own verdict. qf 0 is "invalid" and an
+// empty field means no verdict; a pole base built from either is a guess, not
+// a measurement, so the card must stay hidden even with a valid position.
+console.log('\n18. invalid HPR (qf 0 or empty) does not produce a pole base');
+const HPR_INVALID = nmea('GNHPR,074615.00,320.9610,-66.1712,000.0000,0,47,0.00,0999');
+const HPR_NO_QF  = nmea('GNHPR,074615.00,320.9610,-66.1712,000.0000,,47,0.00,0999');
+
+const poleSetup = () => {
+  reset();
+  run('S.gga = null; S.ggaMs = 0; S.dirty = true; render()');
+  run('S.poleLenCm = 200');
+  feed(GGA_FIX);
+};
+
+poleSetup();
+feed(HPR_INVALID);
+run('render()');
+check('pole card hidden with qf 0', els.get('poleCard').hidden, true);
+
+poleSetup();
+feed(HPR_NO_QF);
+run('render()');
+check('pole card hidden with empty qf', els.get('poleCard').hidden, true);
+
+// A valid verdict (qf 4 = RTK fixed) does produce the ground point.
+poleSetup();
+feed(HPR);
+run('render()');
+check('pole card visible with qf 4', els.get('poleCard').hidden, false);
+
 console.log(`\n${checks - failures}/${checks} checks passed`);
 process.exit(failures ? 1 : 0);
