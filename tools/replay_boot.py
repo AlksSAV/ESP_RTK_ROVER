@@ -15,7 +15,8 @@ the rover configuring COM1 while the ESP32 listened on COM3.
 
 The third argument is the NMEA rate in hertz (1, 2, 5 or 10) and defaults to 1,
 the same as a fresh unit. It sets SET PVTFREQ / SET RTKFREQ and the ONTIME
-period of GGA, GSA, RMC and VTG; GSV, GST and ZDA stay at 1 Hz.
+period of GGA, GSA, RMC and VTG; GST and ZDA stay at 1 Hz and GSV is asked for
+once every 5 seconds (0.2 Hz), the same split the firmware uses.
 """
 import sys
 import time
@@ -45,7 +46,7 @@ def commands(port, rate=1):
         ("LOG %s GPGGA ONTIME %s" % (port, period), True, 1),
         ("LOG %s GPGST ONTIME 1" % port, True, 1),
         ("LOG %s GPGSA ONTIME %s" % (port, period), True, 1),
-        ("LOG %s GPGSV ONTIME 1" % port, True, 1),
+        ("LOG %s GPGSV ONTIME 5" % port, True, 1),
         ("LOG %s GPRMC ONTIME %s" % (port, period), True, 1),
         ("LOG %s GPVTG ONTIME %s" % (port, period), True, 1),
         ("LOG %s GPZDA ONTIME 1" % port, True, 1),

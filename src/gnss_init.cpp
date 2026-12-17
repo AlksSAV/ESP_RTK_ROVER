@@ -86,14 +86,16 @@ static const Cmd kCommands[] = {
     // accepts as a valid fix. See COMMANDS.md -> IMU / Dead-reckoning (not used).
 
     // The four sentences a GIS app reads for the point it is standing on follow
-    // the configured rate; GSV, GST and ZDA stay at 1 Hz. A GSV frame is the
-    // largest thing the receiver emits and every constellation gets its own, so
-    // at 10 Hz it alone would push the UART past half of 115200 for a number
-    // nobody watches that often (V3.1 2.2.14 accepts these periods).
+    // the configured rate; GST and ZDA stay at 1 Hz, and GSV is asked for once
+    // every 5 seconds. A GSV frame is the largest thing the receiver emits and
+    // every constellation gets its own, so at the navigation rate it alone
+    // would dominate the UART - yet it only feeds the satellite list, which
+    // nobody watches at 10 Hz. V3.1 2.2.14 accepts these periods, and any
+    // integer for logging slower than 1 Hz.
     {"LOG {port} GPGGA ONTIME {period}", true, 1},
     {"LOG {port} GPGST ONTIME 1", true, 1},
     {"LOG {port} GPGSA ONTIME {period}", true, 1},
-    {"LOG {port} GPGSV ONTIME 1", true, 1},
+    {"LOG {port} GPGSV ONTIME {slow}", true, 1},
     {"LOG {port} GPRMC ONTIME {period}", true, 1},
     {"LOG {port} GPVTG ONTIME {period}", true, 1},
     {"LOG {port} GPZDA ONTIME 1", true, 1},

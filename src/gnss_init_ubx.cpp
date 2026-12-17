@@ -15,8 +15,9 @@
 // What the sequence does, on either generation:
 //   * finds the receiver's current baud,
 //   * moves UART1 to the configured baud: UBX + RTCM3 in, UBX + NMEA out,
-//   * 1 Hz navigation rate, dynamic model for a carried pole,
-//   * NMEA GGA/GSA/GSV/GST/RMC/VTG/ZDA at 1 Hz, GLL off,
+//   * navigation rate from NVS (1/2/5/10 Hz), dynamic model for a carried pole,
+//   * NMEA GGA/GSA/RMC/VTG at that rate, GSV once every 5 s, GST/ZDA at 1 Hz,
+//     GLL off,
 //   * 1 PPS on the time pulse output (USE_PPS),
 //   * clears a leftover base-station mode, so the unit is a rover again,
 //   * saves the configuration to flash.
@@ -307,9 +308,8 @@ bool setDynModel(HardwareSerial &ser, uint8_t dynModel) {
 }
 
 // CFG-MSG (8-byte form): class, id, rateDDC, rateUART1, rateUART2, rateUSB,
-// rateSPI, reserved. The 3-byte port-mask form is NAKed by F9P. rateUART1 is a
-// message rate in solutions per second, so it can never exceed the navigation
-// rate set by CFG-RATE.
+// rateSPI, reserved. The 3-byte port-mask form is NAKed by F9P. rateUART1 is
+// the number of navigation epochs between messages, or 0 to disable output.
 bool setMsgRate(HardwareSerial &ser, uint8_t cls, uint8_t id, uint8_t uart1) {
   const uint8_t p[8] = {cls, id, 0, uart1, 0, 0, 0, 0};
   return ubxCommand(ser, CLS_CFG, 0x01, p, sizeof(p)) == CMD_ACK;
@@ -387,25 +387,41 @@ bool saveConfig(HardwareSerial &ser) {
 // NMEA sentences the phone side expects. GLL is not read by any GIS app here
 // and only eats UART bandwidth, so it is turned off.
 //
-// `followsRate` marks the sentences that carry the position and motion a GIS
-// app plots while the rover moves: those go out at the configured rate. GSV is
-// the largest frame the receiver emits and it is duplicated per constellation,
-// so it stays at 1 Hz - at 10 Hz it alone would crowd the UART - and so do GST
-// and ZDA, which nothing polls that often.
+// What rate each sentence is asked for:
+//   NMEA_FOLLOW - the configured navigation rate (the position and motion a
+//                 GIS app plots while the rover moves)
+//   NMEA_1HZ    - 1 Hz whatever the navigation rate is (GST, ZDA)
+//   NMEA_GSV    - once every kGsvPeriodSec seconds: the largest frame the
+//                 receiver emits, duplicated per constellation, and it only
+//                 feeds the satellite list
+enum NmeaRate : uint8_t { NMEA_FOLLOW, NMEA_1HZ, NMEA_GSV };
+
 struct NmeaMsg {
   uint8_t id;
-  bool followsRate;
+  NmeaRate rate;
 };
 constexpr NmeaMsg kNmeaOn[] = {
-    {0x00, true},   // GGA
-    {0x02, true},   // GSA
-    {0x03, false},  // GSV
-    {0x04, true},   // RMC
-    {0x05, true},   // VTG
-    {0x07, false},  // GST
-    {0x08, false},  // ZDA
+    {0x00, NMEA_FOLLOW},  // GGA
+    {0x02, NMEA_FOLLOW},  // GSA
+    {0x03, NMEA_GSV},     // GSV
+    {0x04, NMEA_FOLLOW},  // RMC
+    {0x05, NMEA_FOLLOW},  // VTG
+    {0x07, NMEA_1HZ},     // GST
+    {0x08, NMEA_1HZ},     // ZDA
 };
 constexpr uint8_t kNmeaGll = 0x01;
+
+// CFG-MSG / CFG-MSGOUT count navigation epochs between outputs.
+uint8_t nmeaRateValue(NmeaRate kind, uint8_t rateHz) {
+  switch (kind) {
+    case NMEA_FOLLOW:
+      return 1;       // every navigation epoch
+    case NMEA_GSV:
+      return gnssGsvEpochs(rateHz);
+    default:
+      return rateHz;  // once per second
+  }
+}
 
 // ---- configuration by key (HPG 2.x: X20P) ----------------------------------
 //
@@ -512,10 +528,12 @@ constexpr uint32_t kNmeaKeysUart1[] = {
     0x209100d9,  // ZDA
     0x209100ca,  // GLL - kept off
 };
-// The rate each of those keys is asked for: the sentences kNmeaOn marks as
-// following the configured rate, the rest at 1 Hz, and GLL off. Same order.
-constexpr bool kNmeaFollowsRate[] = {true, true, false, true, true, false,
-                                     false, false};
+// The rate each of those keys is asked for, in the same order: GGA/GSA/RMC/VTG
+// follow the navigation rate, GSV once every kGsvPeriodSec seconds, GST/ZDA at
+// 1 Hz, and GLL off.
+constexpr NmeaRate kNmeaKind[] = {NMEA_FOLLOW, NMEA_FOLLOW, NMEA_GSV,
+                                  NMEA_FOLLOW, NMEA_FOLLOW, NMEA_1HZ,
+                                  NMEA_1HZ,    NMEA_1HZ};
 
 // CFG-TP (6.9.26). X20P exposes TP2 keys only - there is no TP1 in HPG 2.10.
 #if USE_PPS
@@ -568,16 +586,15 @@ bool setRateDynValset(HardwareSerial &ser, uint8_t rateHz) {
                     "VALSET RATE/NAV");
 }
 
-// One batch sets all eight NMEA rates: the seven the phone needs, each at the
-// configured rate or at 1 Hz (see kNmeaFollowsRate), and GLL to 0, which also
-// clears a GLL left on by an earlier configuration.
+// One batch sets all eight NMEA rates: the seven the phone needs, each at its
+// own kind (see kNmeaKind), and GLL to 0, which also clears a GLL left on by
+// an earlier configuration.
 bool setNmeaValset(HardwareSerial &ser, uint8_t rateHz) {
   const size_t n = sizeof(kNmeaKeysUart1) / sizeof(kNmeaKeysUart1[0]);
   KV kv[8];
   for (size_t i = 0; i < n; ++i) {
     kv[i].key = kNmeaKeysUart1[i];
-    kv[i].val = (i + 1 == n) ? 0
-                : kNmeaFollowsRate[i] ? gnssRatePerSec(rateHz) : 1;
+    kv[i].val = (i + 1 == n) ? 0 : nmeaRateValue(kNmeaKind[i], rateHz);
   }
   return valsetKeys(ser, kLayersAll, kv, n, "VALSET NMEA");
 }
@@ -754,9 +771,10 @@ GnssInitStatus gnssInitUbx(HardwareSerial &ser, const GnssSettings &cfg,
     if (!setRate(ser, gnssRateMeasureMs(rateHz))) ++st.rejected;
     if (!setDynModel(ser, GNSS_UBX_DYNMODEL)) ++st.rejected;
 
-    for (size_t i = 0; i < sizeof(kNmeaOn); ++i)
+    const size_t nOn = sizeof(kNmeaOn) / sizeof(kNmeaOn[0]);
+    for (size_t i = 0; i < nOn; ++i)
       if (!setMsgRate(ser, 0xF0, kNmeaOn[i].id,
-                      kNmeaOn[i].followsRate ? gnssRatePerSec(rateHz) : 1))
+                      nmeaRateValue(kNmeaOn[i].rate, rateHz)))
         ++st.rejected;
     if (!setMsgRate(ser, 0xF0, kNmeaGll, 0)) ++st.rejected;
 

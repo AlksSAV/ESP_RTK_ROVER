@@ -137,8 +137,8 @@ python tools/ubx_diag.py COM25           # is the antenna powered and heard?
 ```
 
 `ubx_init_check.py` takes the NMEA rate as a second argument (`1`, `2`, `5` or `10`, default `1`):
-it sets `CFG-RATE` and the `CFG-MSG` rate of GGA, GSA, RMC and VTG, leaving GSV and GST at 1 Hz —
-the same split the firmware uses.
+it sets `CFG-RATE` and the `CFG-MSG` rate of GGA, GSA, RMC and VTG, leaving GST and ZDA at 1 Hz
+and asking GSV once every 5 seconds (`5 × RATE` epochs) — the same split the firmware uses.
 
 `ubx_init_check.py` is what found the two faults a healthy receiver hides: RTCM3 is protocol bit
 `0x20`, not `0x0004` (that one is RTCM2), and a `CFG-PRT` was skipped whenever the baud already

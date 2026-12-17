@@ -8,8 +8,8 @@ order, with the same payloads, and the ACK / NAK / silence of each is printed.
 This is how the sequence is verified without wiring the receiver to the ESP32.
 
 RATE is the NMEA rate in hertz - 1, 2, 5 or 10 - and defaults to 1. It sets
-CFG-RATE and the CFG-MSG rate of GGA, GSA, RMC and VTG; GSV and GST stay at
-1 Hz.
+CFG-RATE and the CFG-MSG rate of GGA, GSA, RMC and VTG; GST and ZDA stay at
+1 Hz, and GSV is asked for once every 5 seconds (5 * RATE epochs).
 
 WARNING: this writes the receiver's configuration and saves it to flash, same
 as a real boot does. It leaves the unit as a 115200-baud NMEA rover.
@@ -26,8 +26,7 @@ ID_MON_VER = 0x04
 
 GNSS_BAUD = 115200
 DYNMODEL = 3
-# NMEA rate in hertz; a third argument overrides it, the same set the firmware
-# and the dashboard offer. GSV and GST stay at 1 Hz whatever this is.
+# Navigation rate in hertz; an optional command-line argument overrides it.
 RATE_HZ = 1
 WAIT = 0.4
 PROBE = 0.6
@@ -156,15 +155,15 @@ def main():
     nav5[2] = DYNMODEL
     step(ser, "CFG-NAV5 dynModel=%d" % DYNMODEL, CLS_CFG, 0x24, bytes(nav5))
 
-    # GGA, GSA, RMC and VTG follow the configured rate; GSV and GST stay at
-    # 1 Hz, exactly as the firmware splits them.
-    nmea = [("GGA", 0x00, RATE_HZ), ("GSA", 0x02, RATE_HZ),
-            ("GSV", 0x03, 1), ("RMC", 0x04, RATE_HZ), ("VTG", 0x05, RATE_HZ),
-            ("GST", 0x07, 1), ("ZDA", 0x08, 1)]
-    for name, mid, rate in nmea:
-        step(ser, "CFG-MSG %s rate %d" % (name, rate), CLS_CFG, 0x01,
-             bytes([0xF0, mid, 0, rate, 0, 0, 0, 0]))
-    step(ser, "CFG-MSG GLL rate 0", CLS_CFG, 0x01,
+    # CFG-MSG counts navigation epochs between outputs: 1 for every solution,
+    # RATE_HZ for once per second, and 5 * RATE_HZ for once every five seconds.
+    nmea = [("GGA", 0x00, 1), ("GSA", 0x02, 1),
+            ("GSV", 0x03, 5 * RATE_HZ), ("RMC", 0x04, 1),
+            ("VTG", 0x05, 1), ("GST", 0x07, RATE_HZ), ("ZDA", 0x08, RATE_HZ)]
+    for name, mid, epochs in nmea:
+        step(ser, "CFG-MSG %s / %d epochs" % (name, epochs), CLS_CFG, 0x01,
+             bytes([0xF0, mid, 0, epochs, 0, 0, 0, 0]))
+    step(ser, "CFG-MSG GLL off", CLS_CFG, 0x01,
          bytes([0xF0, 0x01, 0, 0, 0, 0, 0, 0]))
 
     tp5 = bytearray(32)

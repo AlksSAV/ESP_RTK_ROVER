@@ -159,7 +159,7 @@ length are stored in flash and edited from the dashboard (**Receiver** tab at
 | Protocol | `Auto-detect` | Force one protocol instead of probing, e.g. when a board is wired to a known receiver |
 | UART baud | `115200` | The rate the receiver is configured to. The boot scan still finds it at any other rate and moves it here |
 | Receiver port | family default | `COM3` for a ComNav, `COM1` for a Unicore. Every log command names it, so a wrong value means commands that are accepted but configure a port nothing listens to. Empty = the family default |
-| Rate | `1 Hz` | Navigation and NMEA rate: `1`, `2`, `5` or `10` Hz. GGA, GSA, RMC and VTG follow it; GSV, GST and ZDA stay at 1 Hz, because a GSV frame is duplicated per constellation and at 10 Hz it alone would crowd the UART |
+| Rate | `1 Hz` | Navigation and NMEA rate: `1`, `2`, `5` or `10` Hz. GGA, GSA, RMC and VTG follow it; GST and ZDA stay at 1 Hz, and GSV is asked for once every 5 seconds (0.2 Hz) — a GSV frame is duplicated per constellation and only feeds the satellite list, so at the navigation rate it would dominate the UART |
 | UM982 baseline (cm) | `0` | Measured distance between the two antenna phase centres. `0` lets the receiver measure it itself |
 | Pole length (cm) | `0` | UM982 tilt compensation: the distance from the ANT1 phase centre down the pole to the ground point. `0` turns the recomputation off |
 
@@ -170,7 +170,9 @@ How the rate reaches each receiver: a u-blox gets `CFG-RATE` / `CFG-RATE-MEAS` i
 a `CFG-MSG` / `CFG-MSGOUT` rate per sentence; a ComNav gets `SET PVTFREQ` / `SET RTKFREQ` — which
 it computes at 5 Hz by default, so a 1 Hz rover was discarding four fifths of its solutions — and
 an `ONTIME` period per log; a Unicore gets the period as the rate argument of every NMEA log
-(`0.5` / `0.2` / `0.1`).
+(`0.5` / `0.2` / `0.1`). GSV is the exception everywhere: it is asked for once every 5 seconds
+(`ONTIME 5`, period `5`, or a u-blox rate of `5 × rateHz` epochs), and a Unicore firmware that
+refuses a period slower than 1 Hz falls back to 1 Hz.
 
 ---
 

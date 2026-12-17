@@ -13,7 +13,8 @@
 //   * clears every log already running on that port,
 //   * puts the unit back into rover mode, so a leftover base setting cannot
 //     keep it from ever fixing,
-//   * NMEA GGA/RMC/GSV/GST/GSA/VTG/ZDA at 1 Hz,
+//   * NMEA GGA/RMC/GSA/VTG at the NVS rate, GSV once every 5 s, GST/ZDA at
+//     1 Hz,
 //   * 1 PPS on the time pulse output (USE_PPS),
 //   * saves the configuration to flash.
 //
@@ -57,9 +58,15 @@ enum CmdTarget : uint8_t { TGT_ANY, TGT_UM980, TGT_UM982 };
 // retryDelayMs — extra settle time before a retry: the flash write behind
 // SAVECONFIG leaves the unit busy for a moment (field).
 // fmt — {port} is the receiver port, {period} the NMEA log period in seconds
-// ("1" / "0.5" / "0.2" / "0.1"), {rate} the same rate in hertz. The length
-// placeholder is %u, the only %-format left: CONFIG HEADING LENGTH takes a
-// bare centimetre count and never shares a command with the other two.
+// ("1" / "0.5" / "0.2" / "0.1"), {rate} the same rate in hertz, {slow} the GSV
+// period. The length placeholder is %u, the only %-format left: CONFIG HEADING
+// LENGTH takes a bare centimetre count and never shares a command with the
+// other two.
+//
+// fallback — sent once when the command is rejected, and if it lands the
+// rejection is not counted. Only GPGSV needs it: manual 7.3 lists 1, 0.5, 0.2,
+// 0.1, 0.05 and 0.02 as the accepted rates and never mentions a period slower
+// than 1 Hz, so the 5 s period is attempted and 1 Hz kept as the safe fallback.
 struct Cmd {
   const char *fmt;
   bool expectReply;
@@ -67,6 +74,7 @@ struct Cmd {
   uint16_t retryDelayMs;
   uint8_t target;
   bool usesBaseline;
+  const char *fallback = nullptr;
 };
 
 static const Cmd kCommands[] = {
@@ -105,12 +113,14 @@ static const Cmd kCommands[] = {
     // family), so one command per sentence type is enough.
     //
     // GGA, RMC, GSA and VTG follow the configured rate: they are what a GIS
-    // app reads for the moving point. GSV, GST and ZDA stay at 1 Hz, because
-    // GSV is the largest frame the receiver emits and it is duplicated per
-    // constellation - at 10 Hz it alone would crowd the UART.
+    // app reads for the moving point. GST and ZDA stay at 1 Hz, and GSV is
+    // asked for once every 5 seconds - it is the largest frame the receiver
+    // emits and it is duplicated per constellation, yet it only feeds the
+    // satellite list. A firmware that refuses a period slower than 1 Hz gets
+    // GPGSV at 1 Hz from the fallback instead.
     {"GPGGA {port} {period}", true, 1, 0, TGT_ANY, false},
     {"GPRMC {port} {period}", true, 1, 0, TGT_ANY, false},
-    {"GPGSV {port} 1", true, 1, 0, TGT_ANY, false},
+    {"GPGSV {port} {slow}", true, 1, 0, TGT_ANY, false, "GPGSV {port} 1"},
     {"GPGST {port} 1", true, 1, 0, TGT_ANY, false},
     {"GPGSA {port} {period}", true, 1, 0, TGT_ANY, false},
     {"GPVTG {port} {period}", true, 1, 0, TGT_ANY, false},
@@ -342,6 +352,16 @@ GnssInitStatus gnssInitUnicore(HardwareSerial &ser, const GnssSettings &cfg,
       r = sendCmd(ser, line, GNSS_CMD_WAIT_MS);
       if (r != REPLY_NONE) break;
       if (cmd.retryDelayMs) delay(cmd.retryDelayMs);
+    }
+
+    // A rejected command may carry a fallback the receiver is known to accept
+    // (GPGSV at 1 Hz when a period slower than 1 Hz is refused). The fallback's
+    // own outcome becomes the command's: if it lands the rejection was expected
+    // behaviour and is not counted, if it is refused too the fault is real.
+    if (r == REPLY_REJECTED && cmd.fallback) {
+      char alt[96];
+      formatCmd(alt, sizeof(alt), cmd.fallback, port, cfg.baselineCm, rateHz);
+      r = sendCmd(ser, alt, GNSS_CMD_WAIT_MS);
     }
 
     if (r == REPLY_REJECTED) ++st.rejected;

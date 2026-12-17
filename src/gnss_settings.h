@@ -37,13 +37,19 @@ constexpr uint8_t kGnssRates[] = {1, 2, 5, 10};
 // setting written by an older firmware never reaches a receiver.
 uint8_t gnssRateSanitize(uint8_t rateHz);
 
-// The rate as each family spells it. ComNav wants the log period in seconds
-// ("ONTIME 0.2"), Unicore the same number as its NMEA rate, u-blox the
-// measurement period in milliseconds and the message rate in solutions per
-// second.
+// ComNav and Unicore use the log period in seconds; u-blox CFG-RATE uses the
+// measurement period in milliseconds.
 const char *gnssRatePeriod(uint8_t rateHz);   // "1" / "0.5" / "0.2" / "0.1"
 uint16_t gnssRateMeasureMs(uint8_t rateHz);  // 1000 / 500 / 200 / 100
-uint8_t gnssRatePerSec(uint8_t rateHz);      // 1 / 2 / 5 / 10
+
+// GSV is the largest frame a receiver emits and it is duplicated per
+// constellation, yet the dashboard only reads it for the satellite list - so
+// it is asked for once every 5 seconds (0.2 Hz) instead of at the navigation
+// rate. ComNav and Unicore spell that as a period in seconds ("{slow}"); a
+// u-blox CFG-MSG / CFG-MSGOUT rate is a count of navigation epochs between
+// outputs, so 0.2 Hz is kGsvPeriodSec * rateHz epochs.
+constexpr uint8_t kGsvPeriodSec = 5;
+uint8_t gnssGsvEpochs(uint8_t rateHz);
 
 // Expand a receiver command template. `{port}` is the receiver port, `{rate}`
 // the rate in hertz, `{period}` the same rate as a log period in seconds.

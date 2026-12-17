@@ -40,7 +40,9 @@ uint16_t gnssRateMeasureMs(uint8_t rateHz) {
   return (uint16_t)(1000u / gnssRateSanitize(rateHz));
 }
 
-uint8_t gnssRatePerSec(uint8_t rateHz) { return gnssRateSanitize(rateHz); }
+uint8_t gnssGsvEpochs(uint8_t rateHz) {
+  return (uint8_t)(kGsvPeriodSec * gnssRateSanitize(rateHz));
+}
 
 void gnssFormatCmd(char *out, size_t outLen, const char *fmt,
                    const char *port, uint8_t rateHz) {
@@ -63,6 +65,8 @@ void gnssFormatCmd(char *out, size_t outLen, const char *fmt,
       snprintf(value, sizeof(value), "%u", (unsigned)gnssRateSanitize(rateHz));
     else if (nameLen == 6 && strncmp(p + 1, "period", 6) == 0)
       strlcpy(value, gnssRatePeriod(rateHz), sizeof(value));
+    else if (nameLen == 4 && strncmp(p + 1, "slow", 4) == 0)
+      snprintf(value, sizeof(value), "%u", (unsigned)kGsvPeriodSec);
     else
       snprintf(value, sizeof(value), "%.*s", (int)(nameLen + 2), p);  // keep it
     size_t vl = strlen(value);
