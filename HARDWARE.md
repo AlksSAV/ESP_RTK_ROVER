@@ -293,8 +293,68 @@ for hours. It is not a firmware bug.
 |---|---|
 | Power bank → XIAO USB-C → XIAO `5V` pin → receiver | ✅ Simplest. Power bank sources amps happily; the XIAO's 5 V pin is straight VBUS, not a regulator output. |
 | Separate 5 V supply → receiver; USB → XIAO; **GND tied together** | ✅ Most robust. Do this on the bench. |
+| 1S LiPo → charge + boost module → 5 V → XIAO `5V` + receiver | ✅ Field power. See [Battery pack](#battery-pack-and-charge-gauge). |
 | XIAO `3V3` pin → receiver | ❌ Through the onboard regulator, and the receiver wants 5 V anyway. Do not. |
 | Power supplies not sharing a ground | ❌ No common reference; UART will not work, and you can damage pins. |
+
+### Battery pack and charge gauge
+
+The rover can run from a **1S LiPo** instead of a power bank. A single **charge +
+boost module** (the MT3608-based board does both) takes the cell and produces the
+5 V rail:
+
+```
+1S LiPo ── BAT+/B− ── charge + boost module ── 5 V ──┬── receiver 5 V
+                                                      └── XIAO 5V pin
+                        GND common with the XIAO
+```
+
+- **Set the boost output to 5.0 V before connecting the receiver.** The trimmer
+  on the MT3608 board ships at an arbitrary voltage.
+- **Do not feed USB-C and the 5 V rail at the same time.** Two 5 V sources
+  meeting through the XIAO's VBUS is a short. Flash over USB with the pack
+  switch off, or put a Schottky diode in the module → `5V` line.
+- The module's **charge chip** (TP4056 or similar) is not a fuel gauge and says
+  nothing about the pack state; the 5 V output stays at 5 V until the
+  protection cuts off, so the charge must be measured on the cell itself.
+
+#### Reading the pack voltage
+
+A **1:2 divider** on the cell feeds one of the XIAO's ADC pins:
+
+```
+BAT+ (cell) ──┬── R1 100 kΩ ──┬── A1 / D1 / GPIO1
+              │                │
+              │             C1 100 nF
+              │                │
+GND ──────────┴── R2 100 kΩ ──┴── GND
+```
+
+- 4.2 V on the cell becomes 2.1 V at the pin — inside the C6's 12 dB
+  attenuation range.
+- The divider draws ~21 µA, so it can stay connected to the cell permanently.
+  Put it on the cell side of the switch, so the charge is visible right after
+  power-on.
+- Measure between `A1` and `GND` with a multimeter: it must read **half** the
+  cell voltage. `A2` (GPIO2) is taken by PPS, `A0` (GPIO0) is free, and `A1`
+  is the pin the firmware uses by default (`PIN_BATTERY` in `src/config.h`).
+
+The firmware averages 16 ADC samples every 2 s (`analogReadMilliVolts()` — the
+C6 calibrates the ADC from eFuse), smooths them and maps the voltage to a
+charge estimate along the 1S LiPo discharge curve (4.2 V = 100 %, 3.75 V =
+35 %, 3.30 V = 0 %). The estimate is good to roughly 10 % — it follows the
+voltage under load, not a coulomb counter.
+
+| Voltage | Meaning |
+|---|---|
+| ≥ 3.5 V | normal |
+| < 3.5 V | `LOW` — charge shown in yellow |
+| < 3.3 V | `CRIT` — charge shown in red |
+
+The reading appears as `bat 3.87 V (62%)` in the `[STAT]` line on the USB
+console and in the **Power** card of the dashboard, which polls
+`GET /api/battery` (Wi-Fi AP only — there is no HTTP over BLE). The thresholds
+only colour the value; nothing beeps, sleeps or refuses to work.
 
 ### Bisecting a boot loop
 

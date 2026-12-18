@@ -406,5 +406,15 @@ check('ota upload button', html.includes('id="btnOta"'), true);
 check('ota status line', html.includes('id="otaStatus"'), true);
 check('ota endpoint', html.includes("'/api/ota'"), true);
 
+// --- 20. battery card is part of the live tab ---------------------------
+// Hidden in markup: the script reveals it only after /api/battery answers, and
+// that endpoint exists only on the rover's own HTTP server (this harness runs
+// with location.hostname = localhost).
+console.log('\n20. battery card and endpoint');
+check('battery card hidden in markup', html.includes('id="batteryCard" hidden'), true);
+check('battery voltage cell', html.includes('id="batV"'), true);
+check('battery percent cell', html.includes('id="batPct"'), true);
+check('battery endpoint', html.includes("'/api/battery'"), true);
+
 console.log(`\n${checks - failures}/${checks} checks passed`);
 process.exit(failures ? 1 : 0);

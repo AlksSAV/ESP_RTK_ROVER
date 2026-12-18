@@ -37,8 +37,10 @@ The firmware:
 - **speaks BLE** (Nordic UART Service, works on iOS and Android)
 - **can also broadcast a Wi-Fi AP** with a WebSocket that serves the same dashboard in any
   browser (Safari on iPhone included)
-- **updates its firmware over Wi-Fi** — upload a new `firmware.bin` from the dashboard, no
+- **updates its firmware over Wi-Fi** тАФ upload a new `firmware.bin` from the dashboard, no
   USB cable needed
+- **reports the battery pack voltage and charge estimate** тАФ a 1S LiPo through a 1:2 divider
+  on the XIAO ADC, shown in the dashboard and the `[STAT]` line
 - **ships a browser dashboard** for live diagnostics
 
 ---

@@ -11,6 +11,7 @@
 #include <esp_task_wdt.h>
 #include <esp_system.h>
 
+#include "battery.h"
 #include "bridge.h"
 #include "config.h"
 #include "gnss_fix.h"
@@ -326,6 +327,18 @@ static void printStats() {
   // and the app disagree, this says which one is reading the stream.
   Serial.printf("  fix %s", gnssFixName(gnssFixState()));
 
+  // Pack voltage and the charge estimate, coloured the same way the dashboard
+  // colours it: LOW and CRIT are the agreed thresholds, not an alarm.
+  if (batteryVoltage() > 0.0f) {
+    Serial.printf("  bat %.2f V (%u%%)", batteryVoltage(),
+                  (unsigned)batteryPercent());
+    const BatteryLevel lvl = batteryLevel();
+    if (lvl == BATTERY_LEVEL_LOW)
+      Serial.printf(" LOW");
+    else if (lvl == BATTERY_LEVEL_CRITICAL)
+      Serial.printf(" CRIT");
+  }
+
 #if USE_PPS
   // Snapshot first: the ISR keeps running while the line is being formatted.
   uint32_t edges = ppsSnapshot();
@@ -382,6 +395,10 @@ void setup() {
   // After init: PPSCONTROL has been sent by now, so a receiver that supports it
   // starts pulsing while the ISR is already counting.
   ppsInit();
+
+  // The battery reading is independent of the receiver, so it is taken first -
+  // by the time the first [STAT] line prints, the charge is already known.
+  batteryBegin();
 
   // Latch a failed init; a healthy receiver needs no latch - from here the LED
   // follows the GGA stream, starting at "no fix" until the first sentence.
@@ -446,6 +463,7 @@ void loop() {
   if (const char *gga = gnssLastGga()) ntripFeedGga(gga);
 #endif
 
+  batteryTick();
   ledTask();
 #if DEBUG_USB
   printStats();

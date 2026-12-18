@@ -309,6 +309,16 @@
     </div>
   </div>
 
+  <div class="card" id="batteryCard" hidden>
+    <h2>Power <span class="spacer"></span>
+      <span style="font-weight:400;text-transform:none;letter-spacing:0">1S LiPo · ADC A1</span>
+    </h2>
+    <div class="grid">
+      <div class="cell"><div class="k">Battery</div><div class="v" id="batV">–</div></div>
+      <div class="cell"><div class="k">Charge</div><div class="v" id="batPct">–</div></div>
+    </div>
+  </div>
+
   <div class="card" id="attitudeCard" hidden>
     <h2>Attitude <span class="spacer"></span>
       <span style="font-weight:400;text-transform:none;letter-spacing:0">THS · HPR — dual antenna</span>
@@ -1288,6 +1298,23 @@ async function loadGnssSettings() {
   } catch (e) {}
 }
 
+// --------------------------------------------------------------------------
+// Battery - pack voltage and charge estimate. The rover's HTTP server is only
+// reachable over the Wi-Fi AP, so the card stays hidden over BLE.
+// --------------------------------------------------------------------------
+async function loadBattery() {
+  try {
+    const r = await fetch('/api/battery');
+    if (!r.ok) return;
+    const b = await r.json();
+    if (!(b.voltage > 0)) return;
+    $('batteryCard').hidden = false;
+    const cls = b.level === 2 ? 'bad' : b.level === 1 ? 'warn' : '';
+    set('batV', b.voltage.toFixed(2) + ' V', cls);
+    set('batPct', b.percent + ' %', cls);
+  } catch (e) {}
+}
+
 $('btnSaveGnss').addEventListener('click', async () => {
   const body = new URLSearchParams({
     proto: $('gnssProto').value,
@@ -1408,6 +1435,8 @@ if (onRoverWifi) {
   $('otaCard').hidden = false;
   loadNtripSettings();
   loadGnssSettings();
+  loadBattery();
+  setInterval(loadBattery, 5000);
   connectWs();
 } else {
   // The settings API answers only on the rover's own HTTP server, so over BLE

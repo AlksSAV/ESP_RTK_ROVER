@@ -27,6 +27,7 @@
 #include <esp_task_wdt.h>
 
 #include "web_dashboard.h"  // RTK_DASHBOARD[] PROGMEM - generated from web/rtk-monitor.html
+#include "battery.h"
 #include "gnss_settings.h"
 #if USE_NTRIP
 #include "ntrip_client.h"
@@ -143,6 +144,17 @@ static void handlePostGnss() {
       s.port[0] ? s.port : "default", (unsigned)s.baselineCm,
       (unsigned)s.poleLenCm, (unsigned)s.rateHz);
   httpServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+// Battery pack voltage and the 1S LiPo charge estimate. The dashboard polls
+// this on the rover's own HTTP server; there is no HTTP path over BLE.
+static void handleGetBattery() {
+  String json = "{";
+  json += "\"voltage\":" + String(batteryVoltage(), 2) + ",";
+  json += "\"percent\":" + String((unsigned)batteryPercent()) + ",";
+  json += "\"level\":" + String((unsigned)batteryLevel());
+  json += "}";
+  httpServer.send(200, "application/json", json);
 }
 
 #if USE_NTRIP
@@ -332,6 +344,7 @@ void linkWiFiBegin() {
 
   httpServer.on("/api/gnss", HTTP_GET, handleGetGnss);
   httpServer.on("/api/gnss", HTTP_POST, handlePostGnss);
+  httpServer.on("/api/battery", HTTP_GET, handleGetBattery);
 
   // OTA needs the Content-Type header to tell a multipart upload from a raw
   // POST; WebServer collects only Authorization and ETag by default.

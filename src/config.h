@@ -214,6 +214,62 @@
 #endif
 
 // ---------------------------------------------------------------------------
+// Battery voltage sense (optional)
+// ---------------------------------------------------------------------------
+// The rover runs from a 1S LiPo through a charge+boost module. The pack
+// voltage is read through a 1:2 divider into the C6's ADC:
+//
+//   BAT+ --[R1]--+--[R2]-- GND
+//                |
+//                +-- pin A1 / D1 / GPIO1, with C1 100 nF to GND
+//
+// The C6 ADC is calibrated from eFuse (curve fitting), so
+// analogReadMilliVolts() gives a usable absolute value and the divider ratio
+// is the only correction that matters. 1 % resistors are far inside the ~10 %
+// accuracy the charge estimate claims.
+//
+// Turn this off (0) when no divider is wired: a floating ADC pin reads noise,
+// and the dashboard would then report a charge the rover does not have.
+#ifndef USE_BATTERY
+#define USE_BATTERY 1
+#endif
+#ifndef PIN_BATTERY
+#define PIN_BATTERY 1  // XIAO A1 / D1 / GPIO1 - ADC1 channel 1
+#endif
+
+// Divider ratio BAT+ -> R1 -> pin -> R2 -> GND. 1:2 (100k + 100k) keeps the
+// pin at half the pack voltage - inside the 12 dB attenuation range - and
+// draws only ~21 uA, invisible against the receiver's own draw.
+#ifndef BATTERY_DIVIDER
+#define BATTERY_DIVIDER 2.0f
+#endif
+
+// How often a fresh average is taken, and how many samples go into it. The
+// pack sags 0.1-0.2 V under the receiver's current spikes, so the reading is
+// averaged and then smoothed; a slow update is fine for a charge estimate.
+#ifndef BATTERY_SAMPLE_MS
+#define BATTERY_SAMPLE_MS 2000
+#endif
+#ifndef BATTERY_AVG_SAMPLES
+#define BATTERY_AVG_SAMPLES 16
+#endif
+
+// Exponential smoothing over the averaged samples (0..1). Blunts the sag from
+// BLE/Wi-Fi bursts without lagging the real trend.
+#ifndef BATTERY_EMA_ALPHA
+#define BATTERY_EMA_ALPHA 0.25f
+#endif
+
+// Levels: below LOW the charge estimate is yellow, below CRITICAL red. The
+// rover keeps working either way - these only colour the dashboard.
+#ifndef BATTERY_LOW_V
+#define BATTERY_LOW_V 3.5f
+#endif
+#ifndef BATTERY_CRITICAL_V
+#define BATTERY_CRITICAL_V 3.3f
+#endif
+
+// ---------------------------------------------------------------------------
 // Task watchdog
 // ---------------------------------------------------------------------------
 // The core leaves loopTask unsubscribed from the task watchdog, so a loop()
