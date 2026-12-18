@@ -516,6 +516,11 @@ constexpr uint32_t K_NAVSPG_DYNMODEL = 0x20110021;
 constexpr uint32_t K_TMODE_MODE = 0x20030001;    // E1, 0 = disabled
 constexpr uint32_t K_HW_ANT_VOLTCTRL = 0x10a3002e;
 
+// UBX-NAV-PVT on UART1: the receiver's own solution verdict (fixType,
+// carrSoln, satellites, accuracy) for the dashboard. X20 HPG 2.10 key
+// CFG-MSGOUT-UBX_NAV_PVT_UART1 (interface description 6.9.10).
+constexpr uint32_t K_MSGOUT_NAV_PVT_UART1 = 0x20910007;
+
 // CFG-MSGOUT NMEA on UART1 (6.9.10). Order matches kNmeaOn below, with GLL
 // appended last so the same table both enables and disables.
 constexpr uint32_t kNmeaKeysUart1[] = {
@@ -574,13 +579,15 @@ bool setBaudValset(HardwareSerial &ser, uint32_t baud) {
   return false;
 }
 
-// The configured rate, GPS time base, dynamic model for a carried pole.
+// The configured rate, GPS time base, dynamic model for a carried pole, and
+// UBX-NAV-PVT on UART1 so the dashboard gets the engine's own verdict.
 bool setRateDynValset(HardwareSerial &ser, uint8_t rateHz) {
   const KV kv[] = {
       {K_RATE_MEAS, gnssRateMeasureMs(rateHz)},
       {K_RATE_NAV, 1},
       {K_RATE_TIMEREF, 1},  // GPS
       {K_NAVSPG_DYNMODEL, GNSS_UBX_DYNMODEL},
+      {K_MSGOUT_NAV_PVT_UART1, 1},
   };
   return valsetKeys(ser, kLayersAll, kv, sizeof(kv) / sizeof(kv[0]),
                     "VALSET RATE/NAV");
@@ -770,6 +777,11 @@ GnssInitStatus gnssInitUbx(HardwareSerial &ser, const GnssSettings &cfg,
     // ---- 4. rover configuration --------------------------------------------
     if (!setRate(ser, gnssRateMeasureMs(rateHz))) ++st.rejected;
     if (!setDynModel(ser, GNSS_UBX_DYNMODEL)) ++st.rejected;
+
+    // UBX-NAV-PVT (class 0x01, id 0x07) every navigation epoch: the receiver's
+    // own solution quality (fixType, carrSoln, satellites, accuracy) for the
+    // dashboard. NMEA GGA stays for the phone apps.
+    if (!setMsgRate(ser, 0x01, 0x07, 1)) ++st.rejected;
 
     const size_t nOn = sizeof(kNmeaOn) / sizeof(kNmeaOn[0]);
     for (size_t i = 0; i < nOn; ++i)

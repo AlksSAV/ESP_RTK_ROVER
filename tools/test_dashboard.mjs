@@ -118,7 +118,7 @@ function check(what, got, want) {
   }
 }
 
-const reset = () => run('S.bestpos = null; S.ths = null; S.hpr = null; S.dirty = true; render()');
+const reset = () => run('S.bestpos = null; S.navpvt = null; S.navpvtMs = 0; S.ths = null; S.hpr = null; S.dirty = true; render()');
 
 // --- 1. BESTPOSA reaches the parser at all --------------------------------
 console.log('\n1. #BESTPOSA survives the transport filter');
@@ -415,6 +415,187 @@ check('battery card hidden in markup', html.includes('id="batteryCard" hidden'),
 check('battery voltage cell', html.includes('id="batV"'), true);
 check('battery percent cell', html.includes('id="batPct"'), true);
 check('battery endpoint', html.includes("'/api/battery'"), true);
+
+// --- 21. UBX-NAV-PVT: the u-blox engine's own verdict -------------------
+// Class 0x01, id 0x07, 92-byte little-endian payload (HPG interface
+// description 3.14.11). The frame is built here byte by byte with the 8-bit
+// Fletcher checksum the parser verifies.
+function navPvtFrame(opts = {}) {
+  const {
+    fixType = 3, flags = 0x01, numSV = 24,
+    lon = 38.13065059, lat = 45.26160271,
+    height = 18.459, hMSL = 4.735,
+    hAcc = 0.0081, vAcc = 0.0152,
+    gSpeed = 0, headMot = 0, pDOP = 0.85,
+  } = opts;
+  const p = new Uint8Array(92);
+  const dv = new DataView(p.buffer);
+  p[20] = fixType;
+  p[21] = flags;
+  p[23] = numSV;
+  dv.setInt32(24, Math.round(lon / 1e-7), true);
+  dv.setInt32(28, Math.round(lat / 1e-7), true);
+  dv.setInt32(32, Math.round(height * 1000), true);
+  dv.setInt32(36, Math.round(hMSL * 1000), true);
+  dv.setUint32(40, Math.round(hAcc * 1000), true);
+  dv.setUint32(44, Math.round(vAcc * 1000), true);
+  dv.setInt32(60, Math.round(gSpeed * 1000), true);
+  dv.setInt32(64, Math.round(headMot * 1e5), true);
+  dv.setUint16(76, Math.round(pDOP * 100), true);
+  const head = [0x01, 0x07, 92, 0];
+  let ckA = 0, ckB = 0;
+  for (const b of [...head, ...p]) {
+    ckA = (ckA + b) & 0xFF;
+    ckB = (ckB + ckA) & 0xFF;
+  }
+  const bytes = [0xB5, 0x62, ...head, ...p, ckA, ckB];
+  return { str: String.fromCharCode(...bytes), bytes };
+}
+const feedRaw = s => run(`feedBytes(${JSON.stringify(s)}, ${s.length})`);
+
+console.log('\n21. UBX-NAV-PVT drives the banner and its own card');
+reset();
+// gnssFixOK (bit 0) + diffSoln (bit 1) + carrSoln fixed (2 << 6).
+feedRaw(navPvtFrame({ flags: 0x01 | 0x02 | (2 << 6), gSpeed: 1.5, headMot: 45.25 }).str);
+run('render()');
+check('fix quality', text('fixQuality'), 'RTK FIXED');
+check('lat', text('lat'), '45.26160270');
+check('lon', text('lon'), '38.13065060');
+check('altitude MSL', text('alt'), '4.7350 m');
+check('geoid separation', text('geoid'), '13.7240 m');
+check('ellipsoidal ht', text('hae'), '18.4590 m');
+check('sats used', text('sats'), '24');
+check('navpvt card visible', els.get('navpvtCard').hidden, false);
+check('np fix', text('npFix'), 'RTK FIXED');
+check('np ok', text('npOk'), 'yes');
+check('np diff', text('npDiff'), 'yes');
+check('np carr', text('npCarr'), 'fixed');
+check('np sats', text('npSats'), '24');
+check('np pdop', text('npPdop'), '0.85');
+check('np hAcc', text('npHacc'), '0.008 m');
+check('np vAcc', text('npVacc'), '0.015 m');
+check('np hMSL', text('npHmsl'), '4.7350 m');
+check('np HAE', text('npHae'), '18.4590 m');
+check('np speed', text('npSpeed'), '5.40 km/h');
+check('np heading', text('npHead'), '45.3 °');
+check('BESTPOSA card stays hidden', els.get('bestposCard').hidden, true);
+
+// carrSoln float (1) with diffSoln set -> RTK FLOAT.
+reset();
+feedRaw(navPvtFrame({ flags: 0x01 | 0x02 | (1 << 6) }).str);
+run('render()');
+check('float quality', text('fixQuality'), 'RTK FLOAT');
+check('float carr', text('npCarr'), 'float');
+
+// Single-point solution: gnssFixOK only.
+reset();
+feedRaw(navPvtFrame({ flags: 0x01 }).str);
+run('render()');
+check('single quality', text('fixQuality'), 'SINGLE');
+check('single carr', text('npCarr'), 'none');
+
+// gnssFixOK clear: the receiver says there is no usable fix, so the old
+// position must not survive even though the coordinates are non-zero.
+reset();
+feed(GGA_FIX);
+run('render()');
+check('before no-fix', text('fixQuality'), 'RTK FIXED');
+feedRaw(navPvtFrame({ flags: 0x00 }).str);
+run('render()');
+check('no fix quality', text('fixQuality'), 'NO FIX');
+check('no fix position cleared', text('lat'), '–');
+check('no fix map cleared', els.get('mapLink').href, '#');
+
+// A bad Fletcher checksum is counted and the frame is ignored.
+reset();
+run('S.bad = 0');
+const broken = navPvtFrame({ flags: 0x01 | (2 << 6) });
+broken.bytes[broken.bytes.length - 1] ^= 0xFF;
+feedRaw(String.fromCharCode(...broken.bytes));
+check('bad checksum counted', run('S.bad'), 1);
+check('bad frame not parsed', run('S.navpvt'), null);
+
+// A stale NAV-PVT must not keep claiming RTK FIXED.
+reset();
+run('S.gga = null; S.ggaMs = 0; S.dirty = true; render()');
+feedRaw(navPvtFrame({ flags: 0x01 | 0x02 | (2 << 6) }).str);
+run('render()');
+check('before stale', text('fixQuality'), 'RTK FIXED');
+run('S.navpvtMs = performance.now() - 6000; render()');
+check('after 6 s', text('fixQuality'), 'NO DATA');
+check('card hidden after stale', els.get('navpvtCard').hidden, true);
+
+// A native BESTPOSA still wins over NAV-PVT when both arrive.
+reset();
+feedRaw(navPvtFrame({ flags: 0x01 | 0x02 | (1 << 6) }).str);
+feed(BESTPOS_INT);
+run('render()');
+check('BESTPOSA wins over NAV-PVT', text('fixQuality'), 'RTK FIXED');
+check('navpvt card still filled', els.get('navpvtCard').hidden, false);
+
+// --- 22. BESTNAVA: the Unicore ASCII log --------------------------------
+// Example from the Unicore N4 manual §7.5.22: after ';' the fields are
+// sol_stat, pos_type, lat, lon, height, undulation, datum, σlat, σlon, σhgt,
+// station id, diff_age, sol_age, #SVs, #solnSVs, ...
+const BESTNAVA_SINGLE = '#BESTNAVA,97,GPS,FINE,2294,472312000,0,0,18,16'
+  + ';SOL_COMPUTED,SINGLE,40.07895888272,116.23651029820,65.8312,-8.4925,WGS84,'
+  + '1.2221,1.1053,2.1970,"0",0.000,0.000,50,28,28,0,1,12,12,41,SOL_COMPUTED,'
+  + 'DOPPLER_VELOCITY,0.000,0.000,0.0046,335.592288,0.0045,0.0194,0.0123*c1b4f7fe';
+const BESTNAVA_INT = '#BESTNAVA,98,GPS,FINE,2294,472313000,0,0,18,17'
+  + ';SOL_COMPUTED,NARROW_INT,45.26160271333,38.13065058833,18.4591,13.7240,WGS84,'
+  + '0.0081,0.0064,0.0152,"0004",1.000,120.000,32,24,30,30,0,0,0,0*55667788';
+const BESTNAVA_NONE = '#BESTNAVA,99,GPS,FINE,2294,472314000,0,0,18,18'
+  + ';COLD_START,NONE,0.00000000000,0.00000000000,0.0000,0.0000,WGS84,'
+  + '0.0000,0.0000,0.0000,"0000",0.000,0.000,0,0,0,0,0,0,0,0*11223344';
+
+console.log('\n22. #BESTNAVA is parsed as the Unicore engine verdict');
+reset();
+feed(BESTNAVA_SINGLE);
+run('render()');
+check('pos type', run('S.bestpos && S.bestpos.soln'), 'SINGLE');
+check('fix quality', text('fixQuality'), 'SINGLE');
+check('lat', text('lat'), '40.07895888');
+check('lon', text('lon'), '116.23651030');
+check('altitude MSL', text('alt'), '65.8312 m');
+check('geoid separation', text('geoid'), '-8.4925 m');
+check('ellipsoidal ht', text('hae'), '57.3387 m');
+check('sats tracked', text('sats'), '28');
+check('engine card visible', els.get('bestposCard').hidden, false);
+check('card pos type', text('bpSoln'), 'SINGLE');
+check('card σ lat', text('bpSdLat'), '1222.1 mm');
+check('card station id', text('bpStn'), '0');
+check('navpvt card hidden', els.get('navpvtCard').hidden, true);
+
+reset();
+feed(BESTNAVA_INT);
+run('render()');
+check('RTK FIXED from NARROW_INT', text('fixQuality'), 'RTK FIXED');
+check('sats in soln', text('sats'), '24');
+
+reset();
+feed(GGA_FIX);
+run('render()');
+check('before NONE', text('fixQuality'), 'RTK FIXED');
+feed(BESTNAVA_NONE);
+run('render()');
+check('NONE clears', text('fixQuality'), 'NONE');
+check('NONE position cleared', text('lat'), '–');
+
+// --- 23. an ASCII line split across chunks and a UBX frame in one stream -
+// The transport is byte-oriented: the split can land anywhere, and the same
+// stream mixes ASCII lines with binary UBX frames.
+console.log('\n23. split ASCII lines and binary frames in one byte stream');
+reset();
+const frame = navPvtFrame({ flags: 0x01 | 0x02 | (2 << 6) }).str;
+const ggaLine = GGA_FIX + '\r\n';
+const mixed = frame + ggaLine;
+feedRaw(mixed.slice(0, 5));
+feedRaw(mixed.slice(5, 40));
+feedRaw(mixed.slice(40));
+run('render()');
+check('NAV-PVT after split', text('fixQuality'), 'RTK FIXED');
+check('GGA after binary frame', text('fixTime'), '15:55:06.00 UTC');
+check('sentences counted', run('S.sentences'), v => v >= 1);
 
 console.log(`\n${checks - failures}/${checks} checks passed`);
 process.exit(failures ? 1 : 0);

@@ -395,7 +395,7 @@
 
   <div class="card" id="bestposCard" hidden>
     <h2>Engine verdict <span class="spacer"></span>
-      <span style="font-weight:400;text-transform:none;letter-spacing:0">BESTPOSA · enable with <code>LOG COM1 BESTPOSA ONTIME 1</code></span>
+      <span style="font-weight:400;text-transform:none;letter-spacing:0">BESTPOSA (ComNav) · BESTNAVA (Unicore)</span>
     </h2>
     <div class="grid">
       <div class="cell"><div class="k">Pos type</div><div class="v" id="bpSoln">–</div></div>
@@ -410,6 +410,26 @@
       <div class="cell"><div class="k">Sats in soln</div><div class="v" id="bpSats">–</div></div>
       <div class="cell"><div class="k">Station ID</div><div class="v" id="bpStn">–</div></div>
       <div class="cell"><div class="k">Datum</div><div class="v" id="bpDatum">–</div></div>
+    </div>
+  </div>
+
+  <div class="card" id="navpvtCard" hidden>
+    <h2>Engine verdict <span class="spacer"></span>
+      <span style="font-weight:400;text-transform:none;letter-spacing:0">UBX-NAV-PVT (u-blox)</span>
+    </h2>
+    <div class="grid">
+      <div class="cell"><div class="k">Fix type</div><div class="v" id="npFix">–</div></div>
+      <div class="cell"><div class="k">gnssFixOK</div><div class="v" id="npOk">–</div></div>
+      <div class="cell"><div class="k">diffSoln</div><div class="v" id="npDiff">–</div></div>
+      <div class="cell"><div class="k">carrSoln</div><div class="v" id="npCarr">–</div></div>
+      <div class="cell"><div class="k">Sats used</div><div class="v" id="npSats">–</div></div>
+      <div class="cell"><div class="k">PDOP</div><div class="v" id="npPdop">–</div></div>
+      <div class="cell"><div class="k">σ Horizontal</div><div class="v" id="npHacc">–</div></div>
+      <div class="cell"><div class="k">σ Vertical</div><div class="v" id="npVacc">–</div></div>
+      <div class="cell"><div class="k">Height MSL</div><div class="v" id="npHmsl">–</div></div>
+      <div class="cell"><div class="k">Height (ell.)</div><div class="v" id="npHae">–</div></div>
+      <div class="cell"><div class="k">Speed</div><div class="v" id="npSpeed">–</div></div>
+      <div class="cell"><div class="k">Heading</div><div class="v" id="npHead">–</div></div>
     </div>
   </div>
 
@@ -491,6 +511,7 @@ const $ = id => document.getElementById(id);
 const S = {
   gga: null, ggaMs: 0, gst: null, gsa: null, rmc: null, vtg: null, zda: null,
   bestpos: null, bestposMs: 0,
+  navpvt: null, navpvtMs: 0,
   ths: null, thsMs: 0, hpr: null, hprMs: 0,
   poleLenCm: 0,
   bytes: 0, sentences: 0, bad: 0,
@@ -499,8 +520,19 @@ const S = {
 };
 
 let device = null, txChar = null;
-let partial = '';
-const decoder = new TextDecoder();
+
+// Incoming stream parser. The receiver mixes NMEA/ASCII lines with binary
+// UBX frames on the same UART (UBX-NAV-PVT is binary), so the transport is
+// byte-oriented: an ASCII line starts at 0x24, 0x23 or 0x21 and ends at LF,
+// while a UBX frame starts with 0xB5 0x62 and is consumed by its length.
+const rx = { line: [], inLine: false, ubx: null, ubxSync: 0 };
+
+function resetRx() {
+  rx.line.length = 0;
+  rx.inLine = false;
+  rx.ubx = null;
+  rx.ubxSync = 0;
+}
 
 // GGA field 6. Anything not listed is shown as the raw digit.
 const QUALITY = {
@@ -517,11 +549,87 @@ const QUALITY = {
 };
 
 // --------------------------------------------------------------------------
-// Line filter
+// Byte stream parser
 // --------------------------------------------------------------------------
-// Lines worth handing to the parser: NMEA ($), AIS-style (!) and the ComNav
-// ASCII logs (#BESTPOSA ...), which carry a CRC32 and a ';' before the payload.
-const isLogLine = line => line[0] === '$' || line[0] === '!' || line[0] === '#';
+// ASCII lines are 7-bit; NMEA, ComNav and Unicore logs never need UTF-8.
+function decodeLine(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return s;
+}
+
+// Feed one received byte. Handles both ASCII lines and UBX binary frames; a
+// byte that belongs to neither is dropped.
+function rxByte(b) {
+  if (rx.ubx) {
+    const u = rx.ubx;
+    if (u.head.length < 4) {
+      u.head.push(b);
+      if (u.head.length === 4) {
+        u.len = u.head[2] | (u.head[3] << 8);
+        if (u.len > 1024) { rx.ubx = null; rx.ubxSync = 0; }
+      }
+      return;
+    }
+    if (u.payload.length < u.len) { u.payload.push(b); return; }
+    u.ck.push(b);
+    if (u.ck.length === 2) {
+      handleUbxFrame(u);
+      rx.ubx = null;
+    }
+    return;
+  }
+
+  if (rx.ubxSync) {
+    if (b === 0x62) {
+      rx.ubx = { head: [], len: 0, payload: [], ck: [] };
+      rx.ubxSync = 0;
+      return;
+    }
+    if (b === 0xB5) return;
+    rx.ubxSync = 0;
+    // not a UBX frame: fall through and treat this byte as a normal stream byte
+  }
+
+  if (b === 0xB5) {  // a binary frame starts; any partial ASCII line is lost
+    rx.ubxSync = 1;
+    rx.inLine = false;
+    rx.line.length = 0;
+    return;
+  }
+
+  if (b === 0x24 || b === 0x23 || b === 0x21) {  // dollar, hash, bang
+    rx.inLine = true;
+    rx.line.length = 0;
+    rx.line.push(b);
+    return;
+  }
+
+  if (!rx.inLine) return;
+  if (b === 0x0D) return;  // CR
+  if (b === 0x0A) {        // LF ends the line
+    rx.inLine = false;
+    if (rx.line.length) handleSentence(decodeLine(rx.line));
+    rx.line.length = 0;
+    return;
+  }
+  if (rx.line.length >= 1024) {
+    rx.inLine = false;
+    rx.line.length = 0;
+    return;
+  }
+  rx.line.push(b);
+}
+
+// UBX checksum is the 8-bit Fletcher over class/id/length/payload.
+function handleUbxFrame(u) {
+  let ckA = 0, ckB = 0;
+  for (const b of u.head) { ckA = (ckA + b) & 0xFF; ckB = (ckB + ckA) & 0xFF; }
+  for (const b of u.payload) { ckA = (ckA + b) & 0xFF; ckB = (ckB + ckA) & 0xFF; }
+  if (ckA !== u.ck[0] || ckB !== u.ck[1]) { S.bad++; return; }
+  // UBX-NAV-PVT: class 0x01 (NAV), id 0x07, 92-byte payload.
+  if (u.head[0] === 0x01 && u.head[1] === 0x07) handleNavPvt(u.payload);
+}
 
 // --------------------------------------------------------------------------
 // NMEA
@@ -576,14 +684,29 @@ function toClock(t) {
 // Pos type is the engine's own verdict: NARROW_FLOAT / NARROW_INT are the
 // RTK float / fixed states that GGA hides behind quality 5 / 4.
 const BESTPOS_TYPE = {
-  'NONE':            ['NONE',          'var(--bad)'],
-  'SINGLE':          ['SINGLE',        'var(--ink-dim)'],
-  'PSRDIFF':         ['PSRDIFF',       'var(--accent)'],
-  'NARROW_FLOAT':    ['RTK FLOAT',     'var(--warn)'],
-  'NARROW_INT':      ['RTK FIXED',     'var(--ok)'],
-  'PPP_CONVERGING':  ['PPP CONV.',     'var(--accent)'],
-  'PPP':             ['PPP',           'var(--accent)'],
-  'INS':             ['INS',           'var(--warn)'],
+  'NONE':             ['NONE',          'var(--bad)'],
+  'SINGLE':           ['SINGLE',        'var(--ink-dim)'],
+  'PSRDIFF':          ['PSRDIFF',       'var(--accent)'],
+  'SBAS':             ['SBAS',          'var(--accent)'],
+  'FIXEDPOS':         ['FIXEDPOS',      'var(--accent)'],
+  'FIXEDHEIGHT':      ['FIXED HEIGHT',  'var(--accent)'],
+  'DOPPLER_VELOCITY': ['DOPPLER',       'var(--ink-dim)'],
+  'L1_FLOAT':         ['L1 FLOAT',      'var(--warn)'],
+  'IONOFREE_FLOAT':   ['IONOFREE FLOAT','var(--warn)'],
+  'NARROW_FLOAT':     ['RTK FLOAT',     'var(--warn)'],
+  'L1_INT':           ['L1 FIXED',      'var(--ok)'],
+  'WIDE_INT':         ['WIDE FIXED',    'var(--ok)'],
+  'NARROW_INT':       ['RTK FIXED',     'var(--ok)'],
+  'INS_PSRSP':        ['INS PSRSP',     'var(--warn)'],
+  'INS_PSRDIFF':      ['INS PSRDIFF',   'var(--accent)'],
+  'INS_RTKFLOAT':     ['INS RTK FLOAT', 'var(--warn)'],
+  'INS_RTKFIXED':     ['INS RTK FIXED', 'var(--ok)'],
+  'PPP_CONVERGING':   ['PPP CONV.',     'var(--accent)'],
+  'PPP':              ['PPP',           'var(--accent)'],
+  'ppp':              ['PPP',           'var(--accent)'],
+  'PPP_AR':           ['PPP FIXED',     'var(--accent)'],
+  'PPP_RTK':          ['PPP RTK',       'var(--accent)'],
+  'INS':              ['INS',           'var(--warn)'],
 };
 
 function parseBestpos(line) {
@@ -608,12 +731,12 @@ function parseBestpos(line) {
 }
 
 function handleSentence(line) {
-  // ComNav ASCII logs (#BESTPOSA, ...) carry a CRC32 instead of the NMEA
-  // XOR checksum - verify nothing, parse the structure.
+  // ComNav and Unicore ASCII logs (#BESTPOSA, #BESTNAVA, ...) carry a CRC32
+  // instead of the NMEA XOR checksum - verify nothing, parse the structure.
   if (line[0] === '#') {
     pushLog(line, false);
     S.sentences++;
-    if (line.startsWith('#BESTPOSA')) {
+    if (line.startsWith('#BESTPOSA') || line.startsWith('#BESTNAVA')) {
       const b = parseBestpos(line);
       if (b) {
         S.bestpos = b;
@@ -701,6 +824,50 @@ function handleSentence(line) {
   S.dirty = true;
 }
 
+// UBX-NAV-PVT (class 0x01, id 0x07, 92 bytes) - the u-blox engine's own
+// verdict: fixType, carrSoln, satellites, accuracy and height. Little-endian
+// wire layout per the HPG interface description 3.14.11.
+function handleNavPvt(p) {
+  if (p.length < 92) return;
+  const dv = new DataView(Uint8Array.from(p).buffer);
+  const fixType = p[20];
+  const flags = p[21];
+  const carrSoln = (flags >> 6) & 3;
+  const gnssFixOK = (flags & 1) !== 0;
+  const diffSoln = (flags & 2) !== 0;
+  S.navpvt = {
+    fixType, carrSoln, gnssFixOK, diffSoln,
+    numSV: p[23],
+    lon: dv.getInt32(24, true) * 1e-7,
+    lat: dv.getInt32(28, true) * 1e-7,
+    height: dv.getInt32(32, true) / 1000,   // ellipsoidal, m
+    hMSL: dv.getInt32(36, true) / 1000,     // mean sea level, m
+    hAcc: dv.getUint32(40, true) / 1000,    // horizontal accuracy, m
+    vAcc: dv.getUint32(44, true) / 1000,    // vertical accuracy, m
+    gSpeed: dv.getInt32(60, true) / 1000,   // m/s
+    headMot: dv.getInt32(64, true) * 1e-5,  // degrees
+    pDOP: dv.getUint16(76, true) * 0.01,
+  };
+  S.navpvtMs = performance.now();
+  const valid = gnssFixOK && fixType >= 2 && fixType <= 4
+    && isFinite(S.navpvt.lat) && isFinite(S.navpvt.lon);
+  if (valid) S.lastFixMs = S.navpvtMs;
+  S.dirty = true;
+}
+
+// Fix label from NAV-PVT's own verdict. carrSoln is the carrier-phase state
+// (0 none, 1 float, 2 fixed); gnssFixOK and fixType 0/5 mean there is no
+// position to show.
+function navPvtLabel(p) {
+  if (!p.gnssFixOK || p.fixType === 0 || p.fixType === 5)
+    return ['NO FIX', 'var(--bad)'];
+  if (p.carrSoln === 2) return ['RTK FIXED', 'var(--ok)'];
+  if (p.carrSoln === 1) return ['RTK FLOAT', 'var(--warn)'];
+  if (p.fixType === 1) return ['DEAD RECK.', 'var(--warn)'];
+  if (p.diffSoln) return ['DGPS / SBAS', 'var(--accent)'];
+  return ['SINGLE', 'var(--ink-dim)'];
+}
+
 // --------------------------------------------------------------------------
 // Rendering - the receiver logs at 1 Hz but a burst arrives as many small
 // notifications, so paint on a timer instead of per sentence.
@@ -736,6 +903,10 @@ const GGA_STALE_MS = 5000;
 // verdict keeps describing a fix that no longer exists, so it is dropped and
 // the banner falls back to GGA rather than claiming RTK FIXED indefinitely.
 const BESTPOS_STALE_MS = 5000;
+
+// NAV-PVT is the same kind of snapshot: a verdict from a dead stream is not
+// the rover's current solution any more.
+const NAVPVT_STALE_MS = 5000;
 
 // Same reasoning for the heading sentences: an attitude from a link that has
 // been dead for a while is not the attitude of the rover any more.
@@ -806,6 +977,10 @@ function render() {
     S.bestpos = null;
     S.dirty = true;
   }
+  if (S.navpvt && performance.now() - S.navpvtMs > NAVPVT_STALE_MS) {
+    S.navpvt = null;
+    S.dirty = true;
+  }
   if (S.ths && performance.now() - S.thsMs > ATTITUDE_STALE_MS) {
     S.ths = null;
     S.dirty = true;
@@ -819,17 +994,22 @@ function render() {
 
   const g = S.gga;
   const b = S.bestpos;
+  const pvt = S.navpvt;
   // A BESTPOSA with Pos type NONE carries zeros, not a position.
   const bPos = b && b.soln !== 'NONE' && b.stat === 'SOL_COMPUTED'
     && isFinite(b.lat) && isFinite(b.lon);
+  // NAV-PVT has a position only with gnssFixOK and a 2D/3D/GNSS+DR fix.
+  const pvtPos = pvt && pvt.gnssFixOK && pvt.fixType >= 2 && pvt.fixType <= 4
+    && isFinite(pvt.lat) && isFinite(pvt.lon);
   // A GGA with quality 0 is "no fix" whatever its coordinate fields hold.
   const gPos = g && g.quality !== '0' && g.lat !== null && g.lon !== null
     && isFinite(g.lat) && isFinite(g.lon);
-  // The position the cards may show: BESTPOSA when it is present, GGA only as
-  // the fallback. Anything else is a lost solution and clears the fields.
-  const pos = bPos ? { lat: b.lat, lon: b.lon, alt: b.hgt }
-            : (!b && gPos) ? { lat: g.lat, lon: g.lon, alt: g.alt }
-            : null;
+  // The position the cards may show: a native engine log (BESTPOSA/BESTNAVA
+  // or NAV-PVT) when present, GGA only as the fallback. Anything else is a
+  // lost solution and clears the fields.
+  const pos = b ? (bPos ? { lat: b.lat, lon: b.lon, alt: b.hgt } : null)
+            : pvt ? (pvtPos ? { lat: pvt.lat, lon: pvt.lon, alt: pvt.hMSL } : null)
+            : (gPos ? { lat: g.lat, lon: g.lon, alt: g.alt } : null);
 
   // BESTPOSA drives the fix banner when present (Pos type + σ from engine).
   // GGA is the fallback when BESTPOSA is not enabled.
@@ -871,6 +1051,40 @@ function render() {
       ? b.diffAge.toFixed(1) + '<u>s</u>' : '–');
     $('age').className = 'v' + (!bPos || !isFinite(b.diffAge) ? ''
       : b.diffAge > 10 ? ' bad' : b.diffAge > 5 ? ' warn' : ' ok');
+  } else if (pvt) {
+    const [label, color] = navPvtLabel(pvt);
+    $('fixQuality').textContent = label;
+    $('fixBanner').style.setProperty('--q', color);
+
+    $('fixSats').textContent = pvt.numSV ? String(pvt.numSV) : '–';
+    $('fixHdop').textContent = (g && g.hdop) || '–';
+    $('fixBase').textContent = (g && g.base) || '–';
+    $('fixTime').textContent = toClock(g && g.time) ? toClock(g.time) + ' UTC' : '–';
+
+    const age = gPos ? parseFloat(g.age) : NaN;
+    $('fixAge').textContent = isFinite(age) ? age.toFixed(1) + ' s' : '–';
+
+    if (pvtPos) {
+      $('lat').textContent = pvt.lat.toFixed(8);
+      $('lon').textContent = pvt.lon.toFixed(8);
+      $('latDms').textContent = toDms(pvt.lat, 'lat');
+      $('lonDms').textContent = toDms(pvt.lon, 'lon');
+      $('mapLink').href = `https://www.google.com/maps?q=${pvt.lat.toFixed(8)},${pvt.lon.toFixed(8)}`;
+    } else {
+      clearPosition();
+    }
+
+    // height is above the ellipsoid, hMSL above mean sea level; their
+    // difference is the geoid separation - same arithmetic as BESTPOSA.
+    html('alt',   n(pvtPos ? pvt.hMSL : null, 4, 'm'));
+    html('geoid', n(pvtPos ? pvt.height - pvt.hMSL : null, 4, 'm'));
+    html('hae',   n(pvtPos ? pvt.height : null, 4, 'm'));
+    set('sats',   pvt.numSV ? String(pvt.numSV) : '–');
+    set('hdop',   (g && g.hdop) || '–', parseFloat(g && g.hdop) > 2 ? 'warn' : '');
+    set('base',   (g && g.base) || '–');
+    set('utc',    toClock(g && g.time) || '–');
+    html('age', isFinite(age) ? age.toFixed(1) + '<u>s</u>' : '–');
+    $('age').className = 'v' + (!isFinite(age) ? '' : age > 10 ? ' bad' : age > 5 ? ' warn' : ' ok');
   } else if (g) {
     const [label, color] = QUALITY[g.quality] || [`QUALITY ${g.quality || '?'}`, 'var(--ink-dim)'];
     $('fixQuality').textContent = label;
@@ -973,6 +1187,27 @@ function render() {
     bpCard.hidden = true;
   }
 
+  // NAV-PVT card - the u-blox engine's own verdict.
+  const npCard = $('navpvtCard');
+  if (pvt) {
+    npCard.hidden = false;
+    const [fixLabel] = navPvtLabel(pvt);
+    set('npFix', fixLabel);
+    set('npOk', pvt.gnssFixOK ? 'yes' : 'no');
+    set('npDiff', pvt.diffSoln ? 'yes' : 'no');
+    set('npCarr', ['none', 'float', 'fixed'][pvt.carrSoln] || String(pvt.carrSoln));
+    set('npSats', String(pvt.numSV));
+    set('npPdop', isFinite(pvt.pDOP) ? pvt.pDOP.toFixed(2) : '–');
+    html('npHacc', n(pvt.hAcc, 3, 'm'));
+    html('npVacc', n(pvt.vAcc, 3, 'm'));
+    html('npHmsl', n(pvtPos ? pvt.hMSL : null, 4, 'm'));
+    html('npHae', n(pvtPos ? pvt.height : null, 4, 'm'));
+    html('npSpeed', n(pvtPos ? pvt.gSpeed * 3.6 : null, 2, 'km/h'));
+    html('npHead', n(pvtPos ? pvt.headMot : null, 1, '°'));
+  } else {
+    npCard.hidden = true;
+  }
+
   // Without a solution speed and course are not the rover's motion, they are
   // the receiver's last guess.
   const kph = pos ? (S.vtg ? S.vtg.kph : (S.rmc && isFinite(S.rmc.knots) ? S.rmc.knots * 1.852 : null)) : null;
@@ -1069,6 +1304,7 @@ function clearLiveState() {
   S.gga = null; S.ggaMs = 0;
   S.gst = null; S.gsa = null; S.rmc = null; S.vtg = null; S.zda = null;
   S.bestpos = null; S.bestposMs = 0;
+  S.navpvt = null; S.navpvtMs = 0;
   S.ths = null; S.thsMs = 0;
   S.hpr = null; S.hprMs = 0;
   S.dirty = true;
@@ -1083,20 +1319,8 @@ function setStatus(text, cls) {
 }
 
 function onData(ev) {
-  const chunk = decoder.decode(ev.target.value, { stream: true });
-  S.bytes += ev.target.value.byteLength;
-  S.rateBytes += ev.target.value.byteLength;
-
-  partial += chunk;
-  let i;
-  while ((i = partial.indexOf('\n')) >= 0) {
-    const line = partial.slice(0, i).trim();
-    partial = partial.slice(i + 1);
-    if (isLogLine(line)) handleSentence(line);
-  }
-  // A binary stream (RTCM/UBX slipped onto this port) never yields a newline;
-  // do not let the buffer grow without bound.
-  if (partial.length > 2048) partial = '';
+  const dv = ev.target.value;
+  feedBytes(new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength), dv.byteLength);
 }
 
 async function connect() {
@@ -1117,6 +1341,7 @@ async function connect() {
     await txChar.startNotifications();
     txChar.addEventListener('characteristicvaluechanged', onData);
 
+    resetRx();
     S.lines.length = 0;
     $('log').textContent = '';
     setStatus(device.name || 'Connected', 'live');
@@ -1131,7 +1356,7 @@ async function connect() {
 
 function onDisconnected() {
   txChar = null;
-  partial = '';
+  resetRx();
   clearLiveState();
   setStatus('Disconnected');
   $('btnConnect').textContent = 'Connect';
@@ -1153,21 +1378,24 @@ const wsUrl = `ws://${location.hostname || '192.168.4.1'}:81`;
 function feedBytes(chunk, byteLen) {
   S.bytes += byteLen;
   S.rateBytes += byteLen;
-  partial += chunk;
-  let i;
-  while ((i = partial.indexOf('\n')) >= 0) {
-    const line = partial.slice(0, i).trim();
-    partial = partial.slice(i + 1);
-    if (isLogLine(line)) handleSentence(line);
+  if (typeof chunk === 'string') {
+    for (let i = 0; i < chunk.length; i++) rxByte(chunk.charCodeAt(i) & 0xFF);
+    return;
   }
-  if (partial.length > 2048) partial = '';
+  let bytes;
+  if (chunk instanceof Uint8Array) bytes = chunk;
+  else if (chunk instanceof ArrayBuffer) bytes = new Uint8Array(chunk);
+  else if (ArrayBuffer.isView(chunk))
+    bytes = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+  else return;
+  for (let i = 0; i < bytes.length; i++) rxByte(bytes[i]);
 }
 
 function onWsMessage(ev) {
   if (typeof ev.data === 'string') feedBytes(ev.data, ev.data.length);
   else {
     const buf = new Uint8Array(ev.data);
-    feedBytes(decoder.decode(buf, { stream: true }), buf.byteLength);
+    feedBytes(buf, buf.byteLength);
   }
 }
 
@@ -1179,6 +1407,7 @@ function connectWs() {
   ws = new WebSocket(wsUrl);
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => {
+    resetRx();
     S.lines.length = 0;
     $('log').textContent = '';
     setStatus('Wi-Fi', 'live');
@@ -1188,7 +1417,7 @@ function connectWs() {
   ws.onerror = () => setStatus('Wi-Fi error', 'err');
   ws.onclose = () => {
     ws = null;
-    partial = '';
+    resetRx();
     clearLiveState();
     $('btnConnect').textContent = 'Connect';
     if (!wsWanted) { setStatus('Not connected'); return; }

@@ -126,6 +126,13 @@ static const Cmd kCommands[] = {
     {"GPVTG {port} {period}", true, 1, 0, TGT_ANY, false},
     {"GPZDA {port} 1", true, 1, 0, TGT_ANY, false},
 
+    // Native position log for the dashboard. BESTNAVA is the ASCII form of
+    // BESTNAV (manual 7.5.22): the engine's own position type, sigmas,
+    // correction age and satellites, rather than GGA's coarser verdict. No
+    // port argument, as in the manual: the command targets the port it
+    // arrived on, which is the one the bridge listens to.
+    {"BESTNAVA {period}", true, 1, 0, TGT_ANY, false},
+
     // True heading of the ANT1 -> ANT2 baseline. THS is the standard NMEA
     // sentence for it - it replaced HDT in NMEA 0183 4.10 (manual 7.2.10) - so
     // an app that knows heading can read it without a proprietary log.

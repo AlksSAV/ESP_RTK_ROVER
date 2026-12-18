@@ -194,14 +194,17 @@ PC has to be joined to that AP first.
 `web/rtk-monitor.html` has no build step, so nothing catches a parser regression — a field read
 from the wrong column, a card filled on only one of two code paths, markup left visible on
 screen. `test_dashboard.mjs` extracts the page's own `<script>`, runs it in node with a stub DOM,
-feeds it real `BESTPOSA` / `GGA` / `GST` sentences through `feedBytes()` — the same splitter both
-transports use — and asserts on the rendered text.
+feeds it real `BESTPOSA` / `BESTNAVA` / `GGA` / `GST` sentences and binary `UBX-NAV-PVT` frames
+through `feedBytes()` — the same byte-oriented splitter both transports use — and asserts on the
+rendered text.
 
 ```powershell
 node tools/test_dashboard.mjs
 ```
 
-It covers: `#BESTPOSA` surviving the line filter, height arithmetic (MSL + geoid separation =
-ellipsoidal), correction age and satellites used, dashes instead of zeros when `Pos type` is
-`NONE`, the GGA fallback when `BESTPOSA` is off, the 5 s staleness cutoff, and that every element
-the render path writes to exists in the markup. Requires node; exits non-zero on failure.
+It covers: `#BESTPOSA` and `#BESTNAVA` surviving the line filter, height arithmetic (MSL + geoid
+separation = ellipsoidal), correction age and satellites used, dashes instead of zeros when
+`Pos type` is `NONE`, the GGA fallback when the native log is off, `UBX-NAV-PVT` (fix type,
+`carrSoln`, `gnssFixOK`, σ, position) and its Fletcher checksum, a frame split across chunks
+mixed with ASCII lines, the 5 s staleness cutoff, and that every element the render path writes
+to exists in the markup. Requires node; exits non-zero on failure.

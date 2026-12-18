@@ -163,7 +163,7 @@ length are stored in flash and edited from the dashboard (**Receiver** tab at
 | Protocol | `Auto-detect` | Force one protocol instead of probing, e.g. when a board is wired to a known receiver |
 | UART baud | `115200` | The rate the receiver is configured to. The boot scan still finds it at any other rate and moves it here |
 | Receiver port | family default | `COM3` for a ComNav, `COM1` for a Unicore. Every log command names it, so a wrong value means commands that are accepted but configure a port nothing listens to. Empty = the family default |
-| Rate | `1 Hz` | Navigation and NMEA rate: `1`, `2`, `5` or `10` Hz. GGA, GSA, RMC and VTG follow it; GST and ZDA stay at 1 Hz, and GSV is asked for once every 5 seconds (0.2 Hz) — a GSV frame is duplicated per constellation and only feeds the satellite list, so at the navigation rate it would dominate the UART |
+| Rate | `1 Hz` | Navigation and NMEA rate: `1`, `2`, `5` or `10` Hz. GGA, GSA, RMC and VTG follow it, as does the native engine log (`UBX-NAV-PVT`, `BESTPOSA`, `BESTNAVA`); GST and ZDA stay at 1 Hz, and GSV is asked for once every 5 seconds (0.2 Hz) — a GSV frame is duplicated per constellation and only feeds the satellite list, so at the navigation rate it would dominate the UART |
 | UM982 baseline (cm) | `0` | Measured distance between the two antenna phase centres. `0` lets the receiver measure it itself |
 | Pole length (cm) | `0` | UM982 tilt compensation: the distance from the ANT1 phase centre down the pole to the ground point. `0` turns the recomputation off |
 
@@ -174,7 +174,7 @@ How the rate reaches each receiver: a u-blox gets `CFG-RATE` / `CFG-RATE-MEAS` i
 a `CFG-MSG` / `CFG-MSGOUT` rate per sentence; a ComNav gets `SET PVTFREQ` / `SET RTKFREQ` — which
 it computes at 5 Hz by default, so a 1 Hz rover was discarding four fifths of its solutions — and
 an `ONTIME` period per log; a Unicore gets the period as the rate argument of every NMEA log
-(`0.5` / `0.2` / `0.1`). GSV is the exception everywhere: it is asked for once every 5 seconds
+(`0.5` / `0.2` / `0.1`) and of `BESTNAVA`. GSV is the exception everywhere: it is asked for once every 5 seconds
 (`ONTIME 5`, period `5`, or a u-blox rate of `5 × rateHz` epochs), and a Unicore firmware that
 refuses a period slower than 1 Hz falls back to 1 Hz.
 
@@ -240,9 +240,14 @@ correction age, and a raw NMEA log with checksum errors highlighted. On a dual-a
 When the UM982's two antennas are mounted along the pole (ANT1 on top) and a pole length is set,
 a **Pole base** card recomputes the antenna position onto the ground point from the attitude —
 tilt compensation.
-If the receiver is asked for `LOG COM3 BESTPOSA ONTIME 1` (`COM3` being the receiver port the
-ESP32 sits on — the **Receiver** tab setting), the dashboard also shows the engine's own verdict —
-Pos type (`SINGLE` / `PSRDIFF` / `NARROW_FLOAT` / `NARROW_INT`) and σ straight from the RTK engine.
+The firmware also asks each receiver for its own quality message, so the dashboard shows the
+engine's verdict rather than GGA's coarser quality digit: ComNav gets `LOG COM3 BESTPOSA ONTIME 1`
+(`COM3` being the receiver port the ESP32 sits on — the **Receiver** tab setting) and the
+**Engine verdict** card shows Pos type (`SINGLE` / `PSRDIFF` / `NARROW_FLOAT` / `NARROW_INT`) and
+σ; Unicore gets `BESTNAVA 1` and is shown in the same card (`BESTNAVA` carries the same data
+section after `;`); a u-blox gets `UBX-NAV-PVT` (binary, on the same UART as NMEA) and the card
+shows fix type, `gnssFixOK`, `diffSoln`, `carrSoln`, satellites used, PDOP and σ. GGA remains the
+fallback for receivers that do not send a native log.
 Served by the rover itself the dashboard is split into three tabs — **Live** (position, height,
 quality, attitude), **Receiver** (protocol, baud, port, rate, UM982 baseline, pole length, the
 engine verdict and the raw NMEA log) and **NTRIP**. Nothing is uploaded anywhere — your position

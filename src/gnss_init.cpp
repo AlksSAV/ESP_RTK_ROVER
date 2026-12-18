@@ -100,6 +100,11 @@ static const Cmd kCommands[] = {
     {"LOG {port} GPVTG ONTIME {period}", true, 1},
     {"LOG {port} GPZDA ONTIME 1", true, 1},
 
+    // Native position log for the dashboard (V3.1 3.2.5.1): the ComNav
+    // engine's own solution status, position type, sigmas and correction age,
+    // richer than the GGA quality digit. ASCII form - BESTPOSB is binary.
+    {"LOG {port} BESTPOSA ONTIME {period}", true, 1},
+
     {"LOG COMCONFIG", true, 1},  // verify BEFORE the port goes into diff mode
 
 #if USE_PPS
