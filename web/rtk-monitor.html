@@ -20,6 +20,14 @@
     --log-bg:    #12161b;
     --log-ink:   #b8c4cf;
     --shadow:    0 1px 2px rgba(16,22,28,.06), 0 4px 16px rgba(16,22,28,.05);
+    /* sky plot - one colour per constellation */
+    --sat-gps:   #2f6fd0;
+    --sat-glo:   #d1495b;
+    --sat-gal:   #1a8a4a;
+    --sat-bds:   #8e44ad;
+    --sat-qzss:  #0f9b8e;
+    --sat-sbas:  #b06a00;
+    --sat-other: #8a939c;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -37,6 +45,13 @@
       --log-bg:    #0a0d11;
       --log-ink:   #a9b6c3;
       --shadow:    0 1px 2px rgba(0,0,0,.4), 0 4px 16px rgba(0,0,0,.3);
+      --sat-gps:   #5b9bf5;
+      --sat-glo:   #f0705f;
+      --sat-gal:   #3fbd72;
+      --sat-bds:   #b57be0;
+      --sat-qzss:  #2fd0c0;
+      --sat-sbas:  #e0a33a;
+      --sat-other: #9aa5b1;
     }
   }
 
@@ -173,6 +188,40 @@
   .cell .v u { text-decoration: none; font-size: 11px; color: var(--ink-faint); margin-left: 3px; }
   .v.ok { color: var(--ok); } .v.warn { color: var(--warn); } .v.bad { color: var(--bad); }
 
+  /* ---- sky plot ---- */
+  .sky-wrap { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+  .sky-plot { flex: 1 1 260px; max-width: 360px; min-width: 240px; }
+  .sky-plot svg { display: block; width: 100%; height: auto; }
+  .sky-ring { fill: none; stroke: var(--line); stroke-width: 1; }
+  .sky-axis { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 4; }
+  .sky-cardinal {
+    fill: var(--ink-dim); text-anchor: middle; dominant-baseline: central;
+    font: 650 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .sky-el {
+    fill: var(--ink-faint); text-anchor: middle; dominant-baseline: central;
+    font: 9.5px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .sky-prn {
+    fill: #fff; text-anchor: middle; dominant-baseline: central; pointer-events: none;
+    font: 600 8.5px ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  .sky-empty {
+    fill: var(--ink-faint); text-anchor: middle; dominant-baseline: central;
+    font: 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .sky-side { flex: 1 1 220px; min-width: 200px; }
+  .sky-side .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sky-side .cell .v { font-size: 15px; }
+  .sky-legend {
+    display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px;
+    font-size: 12px; color: var(--ink-dim); font-variant-numeric: tabular-nums;
+  }
+  .sky-legend .sw {
+    display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+    margin-right: 5px; vertical-align: -1px;
+  }
+
   /* ---- log ---- */
   pre#log {
     margin: 0; height: 260px; overflow: auto;
@@ -290,6 +339,23 @@
       <div class="cell"><div class="k">Corr. age</div><div class="v" id="age">–</div></div>
       <div class="cell"><div class="k">Base ID</div><div class="v" id="base">–</div></div>
       <div class="cell"><div class="k">UTC</div><div class="v" id="utc">–</div></div>
+    </div>
+  </div>
+
+  <div class="card" id="skyCard" hidden>
+    <h2>Sky view <span class="spacer"></span>
+      <span style="font-weight:400;text-transform:none;letter-spacing:0">GSV · polar plot · C/N0</span>
+    </h2>
+    <div class="sky-wrap">
+      <div class="sky-plot" id="skySvg"></div>
+      <div class="sky-side">
+        <div class="grid">
+          <div class="cell"><div class="k">In view</div><div class="v" id="skyCount">–</div></div>
+          <div class="cell"><div class="k">Best C/N0</div><div class="v" id="skyBest">–</div></div>
+          <div class="cell"><div class="k">Median C/N0</div><div class="v" id="skyMedian">–</div></div>
+        </div>
+        <div class="sky-legend" id="skyLegend"></div>
+      </div>
     </div>
   </div>
 
@@ -513,6 +579,7 @@ const S = {
   bestpos: null, bestposMs: 0,
   navpvt: null, navpvtMs: 0,
   ths: null, thsMs: 0, hpr: null, hprMs: 0,
+  gsv: {},
   poleLenCm: 0,
   bytes: 0, sentences: 0, bad: 0,
   rateBytes: 0, rate: 0, lastFixMs: 0,
@@ -730,6 +797,75 @@ function parseBestpos(line) {
   };
 }
 
+// --------------------------------------------------------------------------
+// GSV - satellites in view (NMEA 0183 §8.3.15): PRN, elevation, azimuth,
+// C/N0. A constellation's cycle spans several sentences (msgNum 1..total) and
+// NMEA 4.11 appends a signal id after the last satellite group, so one
+// constellation can run several cycles for different signals. Sentences are
+// accumulated per talker + signal, a new cycle (msgNum 1) replaces the old
+// one, and the sky plot merges the signals of a satellite by highest C/N0.
+// --------------------------------------------------------------------------
+const GSV_TALKER = {
+  GP: ['GPS',     'var(--sat-gps)'],
+  GL: ['GLONASS', 'var(--sat-glo)'],
+  GA: ['Galileo', 'var(--sat-gal)'],
+  GB: ['BeiDou',  'var(--sat-bds)'],
+  BD: ['BeiDou',  'var(--sat-bds)'],
+  GQ: ['QZSS',    'var(--sat-qzss)'],
+  GS: ['SBAS',    'var(--sat-sbas)'],
+  GI: ['NavIC',   'var(--sat-other)'],
+  GN: ['GNSS',    'var(--sat-other)'],
+};
+
+function gsvSystem(talker) {
+  return GSV_TALKER[talker] || [talker || '?', 'var(--sat-other)'];
+}
+
+// Fields: $GPGSV,total,msgNum,satsInView, then groups of 4 (PRN, elevation,
+// azimuth, C/N0), then an optional signal id. Empty trailing groups are
+// padding and are skipped; C/N0 may be empty when the receiver has no
+// measurement yet.
+function parseGsv(f) {
+  if (f.length < 4) return null;   // an empty sky is just the 4 header fields
+  const total = parseInt(f[1], 10);
+  const num = parseInt(f[2], 10);
+  if (!(total > 0) || !(num >= 1) || num > total) return null;
+  const sats = [];
+  let i = 4;
+  for (; i + 2 < f.length; i += 4) {
+    const prn = parseInt(f[i], 10);
+    if (!(prn > 0)) continue;
+    const elev = parseFloat(f[i + 1]);
+    const az = parseFloat(f[i + 2]);
+    if (!isFinite(elev) || !isFinite(az)) continue;
+    const raw = f[i + 3];
+    const cno = raw === undefined || raw === '' ? null : parseFloat(raw);
+    sats.push({ prn, elev, az, cno: isFinite(cno) ? cno : null });
+  }
+  const sig = ((f.length - 4) % 4 === 1 && f[f.length - 1] !== '')
+    ? f[f.length - 1] : '';
+  return { total, num, sats, sig };
+}
+
+function ingestGsv(f) {
+  const g = parseGsv(f);
+  if (!g) return;
+  const talker = f[0].slice(1, 3).toUpperCase();
+  const key = talker + '|' + g.sig;
+  const now = performance.now();
+  let cur = S.gsv[key];
+  if (!cur || g.num === 1) {
+    cur = S.gsv[key] = { talker, total: g.total, sats: [], ms: now };
+  }
+  for (const s of g.sats) {
+    const old = cur.sats.find(x => x.prn === s.prn);
+    if (!old) cur.sats.push(s);
+    else if (s.cno !== null && (old.cno === null || s.cno > old.cno)) old.cno = s.cno;
+  }
+  cur.ms = now;
+  S.dirty = true;
+}
+
 function handleSentence(line) {
   // ComNav and Unicore ASCII logs (#BESTPOSA, #BESTNAVA, ...) carry a CRC32
   // instead of the NMEA XOR checksum - verify nothing, parse the structure.
@@ -797,6 +933,10 @@ function handleSentence(line) {
     case 'ZDA':
       if (f.length < 5) break;
       S.zda = { day: f[2], month: f[3], year: f[4] };
+      break;
+
+    case 'GSV':
+      ingestGsv(f);
       break;
 
     // True heading of the ANT1 -> ANT2 baseline, standard NMEA since 4.10
@@ -912,6 +1052,10 @@ const NAVPVT_STALE_MS = 5000;
 // been dead for a while is not the attitude of the rover any more.
 const ATTITUDE_STALE_MS = 5000;
 
+// GSV is asked for once every 5 s, so its timeout is three cycles, not one:
+// a single missed frame must not blank the sky plot.
+const GSV_STALE_MS = 15000;
+
 // HPR field 6 - the heading engine's own quality, same scale as GGA's.
 const HEADING_QF = {
   '0': ['invalid',    'var(--bad)'],
@@ -965,6 +1109,113 @@ function tiltPoint(latDeg, lonDeg, altM, hpr, poleLenCm) {
   };
 }
 
+// Collect the live GSV cycles into one satellite list. Different signals of
+// the same satellite are merged by the highest C/N0; a cycle whose sentences
+// stopped arriving is not part of the sky any more. `live` tells the card
+// apart from "no GSV at all" - an empty sky with a live GSV cycle is still
+// worth showing (zero satellites in view is a diagnosis in itself).
+function collectSky(now) {
+  const byKey = new Map();
+  let live = false;
+  for (const k in S.gsv) {
+    const e = S.gsv[k];
+    if (now - e.ms > GSV_STALE_MS) continue;
+    live = true;
+    const [sys, color] = gsvSystem(e.talker);
+    for (const s of e.sats) {
+      const key = sys + ':' + s.prn;
+      const old = byKey.get(key);
+      if (!old) {
+        byKey.set(key, { sys, color, prn: s.prn, elev: s.elev, az: s.az, cno: s.cno });
+      } else if (s.cno !== null && (old.cno === null || s.cno > old.cno)) {
+        old.cno = s.cno;
+      }
+    }
+  }
+  return { live, sats: [...byKey.values()] };
+}
+
+// Polar sky plot: north is up, azimuth runs clockwise, the centre is the
+// zenith. Radius maps elevation 90° -> 0 (centre) and 0° -> SKY_R (horizon).
+const SKY_CX = 160, SKY_CY = 160, SKY_R = 130;
+
+function skyXY(elev, az) {
+  const e = Math.max(0, Math.min(90, elev));
+  const r = SKY_R * (90 - e) / 90;
+  const a = az * Math.PI / 180;
+  return [SKY_CX + r * Math.sin(a), SKY_CY - r * Math.cos(a)];
+}
+
+function renderSky(sky) {
+  const card = $('skyCard');
+  if (!sky.live) { card.hidden = true; return; }
+  card.hidden = false;
+
+  const sats = sky.sats.slice().sort((a, b) =>
+    a.sys.localeCompare(b.sys) || a.prn - b.prn);
+  const cnos = sats.map(s => s.cno).filter(v => v !== null && v > 0)
+    .sort((a, b) => a - b);
+  const best = cnos.length ? cnos[cnos.length - 1] : null;
+  const median = cnos.length
+    ? (cnos.length % 2 ? cnos[(cnos.length - 1) / 2]
+       : (cnos[cnos.length / 2 - 1] + cnos[cnos.length / 2]) / 2)
+    : null;
+  set('skyCount', String(sats.length));
+  html('skyBest', n(best, 0, 'dB-Hz'));
+  html('skyMedian', n(median, 0, 'dB-Hz'));
+
+  let svg = '<svg viewBox="0 0 320 320" role="img" aria-label="Satellite sky view">';
+  // Horizon, 30° and 60° elevation rings.
+  for (const r of [SKY_R, SKY_R * 2 / 3, SKY_R / 3])
+    svg += `<circle class="sky-ring" cx="${SKY_CX}" cy="${SKY_CY}" r="${r.toFixed(1)}"/>`;
+  svg += `<line class="sky-axis" x1="${SKY_CX}" y1="${SKY_CY - SKY_R}"`
+    + ` x2="${SKY_CX}" y2="${SKY_CY + SKY_R}"/>`;
+  svg += `<line class="sky-axis" x1="${SKY_CX - SKY_R}" y1="${SKY_CY}"`
+    + ` x2="${SKY_CX + SKY_R}" y2="${SKY_CY}"/>`;
+  svg += `<text class="sky-cardinal" x="${SKY_CX}" y="13">N</text>`;
+  svg += `<text class="sky-cardinal" x="${SKY_CX + SKY_R + 15}" y="${SKY_CY}">E</text>`;
+  svg += `<text class="sky-cardinal" x="${SKY_CX}" y="${SKY_CY + SKY_R + 15}">S</text>`;
+  svg += `<text class="sky-cardinal" x="${SKY_CX - SKY_R - 15}" y="${SKY_CY}">W</text>`;
+  // Elevation labels on the inner rings, along the NE diagonal.
+  for (const [el, r] of [[30, SKY_R * 2 / 3], [60, SKY_R / 3]]) {
+    const x = SKY_CX + r * Math.SQRT1_2, y = SKY_CY - r * Math.SQRT1_2;
+    svg += `<text class="sky-el" x="${x.toFixed(1)}" y="${y.toFixed(1)}">${el}°</text>`;
+  }
+  if (!sats.length) {
+    svg += `<text class="sky-empty" x="${SKY_CX}" y="${SKY_CY}">no satellites</text>`;
+  }
+  for (const s of sats) {
+    const [x, y] = skyXY(s.elev, s.az);
+    const cno = s.cno;
+    const level = cno === null ? 0 : Math.max(0, Math.min(1, cno / 50));
+    // Stronger signals draw bigger and more opaque; a satellite without a
+    // C/N0 measurement is a faint hollow-looking marker.
+    const rad = cno === null ? 6 : 7 + 2 * level;
+    const op = cno === null ? 0.4 : 0.55 + 0.45 * level;
+    const tip = `${s.sys} ${s.prn} · el ${s.elev.toFixed(0)}° · az ${s.az.toFixed(0)}°`
+      + ` · C/N0 ${cno === null ? '–' : cno.toFixed(0) + ' dB-Hz'}`;
+    svg += `<g><title>${escapeHtml(tip)}</title>`
+      + `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rad.toFixed(1)}"`
+      + ` fill="${s.color}" fill-opacity="${op.toFixed(2)}"`
+      + ` stroke="var(--panel)" stroke-width="1.5"/>`
+      + `<text class="sky-prn" x="${x.toFixed(1)}" y="${y.toFixed(1)}">${s.prn}</text></g>`;
+  }
+  svg += '</svg>';
+  $('skySvg').innerHTML = svg;
+
+  // Legend: the systems present, with their satellite counts.
+  const counts = new Map();
+  for (const s of sats) {
+    const c = counts.get(s.sys) || { n: 0, color: s.color };
+    c.n++;
+    counts.set(s.sys, c);
+  }
+  let legend = '';
+  for (const [sys, c] of counts)
+    legend += `<span><i class="sw" style="background:${c.color}"></i>${escapeHtml(sys)} ${c.n}</span>`;
+  $('skyLegend').innerHTML = legend;
+}
+
 function render() {
   if (S.gga && performance.now() - S.ggaMs > GGA_STALE_MS) {
     // The NMEA stream itself has gone quiet: the companion sentences came from
@@ -988,6 +1239,12 @@ function render() {
   if (S.hpr && performance.now() - S.hprMs > ATTITUDE_STALE_MS) {
     S.hpr = null;
     S.dirty = true;
+  }
+  // GSV cycles age out on their own, so a silent stream hides the sky plot
+  // even though GGA may still be arriving.
+  const nowSky = performance.now();
+  for (const k in S.gsv) {
+    if (nowSky - S.gsv[k].ms > GSV_STALE_MS) { delete S.gsv[k]; S.dirty = true; }
   }
   if (!S.dirty) { renderStats(); return; }
   S.dirty = false;
@@ -1208,6 +1465,10 @@ function render() {
     npCard.hidden = true;
   }
 
+  // Sky view - the polar plot of satellites in view from GSV. Hidden until
+  // the first GSV cycle arrives, like the attitude card.
+  renderSky(collectSky(performance.now()));
+
   // Without a solution speed and course are not the rover's motion, they are
   // the receiver's last guess.
   const kph = pos ? (S.vtg ? S.vtg.kph : (S.rmc && isFinite(S.rmc.knots) ? S.rmc.knots * 1.852 : null)) : null;
@@ -1307,6 +1568,7 @@ function clearLiveState() {
   S.navpvt = null; S.navpvtMs = 0;
   S.ths = null; S.thsMs = 0;
   S.hpr = null; S.hprMs = 0;
+  S.gsv = {};
   S.dirty = true;
 }
 

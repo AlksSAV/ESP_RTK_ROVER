@@ -240,6 +240,12 @@ correction age, and a raw NMEA log with checksum errors highlighted. On a dual-a
 When the UM982's two antennas are mounted along the pole (ANT1 on top) and a pole length is set,
 a **Pole base** card recomputes the antenna position onto the ground point from the attitude —
 tilt compensation.
+A **Sky view** card draws the satellites in view from the NMEA `GSV` sentences as a polar plot —
+north up, zenith in the centre, one colour per constellation (GPS, GLONASS, Galileo, BeiDou,
+QZSS, SBAS), marker size and opacity by C/N0 — with in-view, best and median C/N0 counters and a
+per-constellation legend. A satellite seen on several signals (NMEA 4.11 signal ids) is one point
+at its highest C/N0. GSV is asked for once every 5 s, so the card appears with the first cycle
+and hides after three missed cycles (15 s).
 The firmware also asks each receiver for its own quality message, so the dashboard shows the
 engine's verdict rather than GGA's coarser quality digit: ComNav gets `LOG COM3 BESTPOSA ONTIME 1`
 (`COM3` being the receiver port the ESP32 sits on — the **Receiver** tab setting) and the
@@ -249,7 +255,7 @@ section after `;`); a u-blox gets `UBX-NAV-PVT` (binary, on the same UART as NME
 shows fix type, `gnssFixOK`, `diffSoln`, `carrSoln`, satellites used, PDOP and σ. GGA remains the
 fallback for receivers that do not send a native log.
 Served by the rover itself the dashboard is split into three tabs — **Live** (position, height,
-quality, attitude), **Receiver** (protocol, baud, port, rate, UM982 baseline, pole length, the
+sky view, quality, attitude), **Receiver** (protocol, baud, port, rate, UM982 baseline, pole length, the
 engine verdict and the raw NMEA log) and **NTRIP**. Nothing is uploaded anywhere — your position
 stays in your browser.
 

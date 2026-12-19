@@ -597,5 +597,99 @@ check('NAV-PVT after split', text('fixQuality'), 'RTK FIXED');
 check('GGA after binary frame', text('fixTime'), '15:55:06.00 UTC');
 check('sentences counted', run('S.sentences'), v => v >= 1);
 
+// --- 24. GSV: the sky plot ----------------------------------------------
+// NMEA 0183 §8.3.15: $GPGSV,total,msgNum,satsInView, then PRN,elevation,
+// azimuth,C/N0 groups and, with NMEA 4.11, a signal id after the last group.
+// A cycle spans several sentences and one constellation can run one cycle per
+// signal. The dashboard accumulates them into a polar plot: north up, azimuth
+// clockwise, zenith in the centre.
+console.log('\n24. GSV drives the sky plot');
+const GSV_GP1 = nmea('GPGSV,3,1,10,01,40,083,46,02,17,308,41,12,07,344,39,14,22,228,45,1');
+const GSV_GP2 = nmea('GPGSV,3,2,10,15,55,123,44,17,60,210,42,19,30,045,38,20,10,100,30,1');
+const GSV_GP3 = nmea('GPGSV,3,3,10,21,80,180,47,22,25,270,35,1');
+const GSV_GL  = nmea('GLGSV,1,1,02,65,35,120,40,66,15,250,33,1');
+
+const skyReset = () => {
+  reset();
+  run('S.gsv = {}; S.dirty = true; render()');
+};
+
+skyReset();
+check('card hidden before any GSV', els.get('skyCard').hidden, true);
+
+feed(GSV_GP1);
+run('render()');
+check('card visible after the first part', els.get('skyCard').hidden, false);
+check('part 1 satellites', run("S.gsv['GP|1'].sats.length"), 4);
+
+feed(GSV_GP2);
+feed(GSV_GP3);
+run('render()');
+check('whole cycle accumulated', run("S.gsv['GP|1'].sats.length"), 10);
+check('in view count', text('skyCount'), '10');
+check('best C/N0', text('skyBest'), '47 dB-Hz');
+// sorted C/N0: 30 35 38 39 41 42 44 45 46 47 -> median (41 + 42) / 2 = 41.5
+check('median C/N0', text('skyMedian'), '42 dB-Hz');
+const skySvg = els.get('skySvg').innerHTML;
+check('polar svg rendered', skySvg.includes('<svg') && skySvg.includes('sky-ring'), true);
+check('cardinal marks', ['>N<', '>E<', '>S<', '>W<'].every(c => skySvg.includes(c)), true);
+check('satellite label', skySvg.includes('>1</text>'), true);
+check('satellite tooltip', skySvg.includes('GPS 1 · el 40° · az 83° · C/N0 46 dB-Hz'), true);
+check('legend GPS', els.get('skyLegend').innerHTML.includes('GPS 10'), true);
+
+// A second constellation is a separate talker and joins the same plot.
+feed(GSV_GL);
+run('render()');
+check('GLONASS satellites', run("S.gsv['GL|1'].sats.length"), 2);
+check('in view after GLONASS', text('skyCount'), '12');
+check('legend GLONASS', els.get('skyLegend').innerHTML.includes('GLONASS 2'), true);
+
+// A new cycle (msgNum 1) replaces the previous satellites of that talker.
+const GSV_GP_NEW = nmea('GPGSV,1,1,01,05,45,100,40,1');
+feed(GSV_GP_NEW);
+run('render()');
+check('new cycle replaces old sats', run("S.gsv['GP|1'].sats.length"), 1);
+check('in view after new cycle', text('skyCount'), '3');
+check('old PRN gone from plot', els.get('skySvg').innerHTML.includes('GPS 1 ·'), false);
+
+// NMEA 4.11: the same satellite on two signals is one point, highest C/N0.
+const GSV_SIG7 = nmea('GPGSV,1,1,01,05,45,100,48,7');
+feed(GSV_SIG7);
+run('render()');
+check('signals kept as separate cycles', run("Object.keys(S.gsv).length"), 3);
+check('one point per satellite', run('collectSky(performance.now()).sats.length'), 3);
+const sat5 = run('collectSky(performance.now()).sats.find(s => s.sys === "GPS" && s.prn === 5)');
+check('highest C/N0 wins', sat5 && sat5.cno, 48);
+
+// An empty sky is still a GSV cycle and is worth showing.
+skyReset();
+feed(nmea('GPGSV,1,1,00'));
+run('render()');
+check('empty sky card visible', els.get('skyCard').hidden, false);
+check('empty sky count', text('skyCount'), '0');
+check('empty sky message', els.get('skySvg').innerHTML.includes('no satellites'), true);
+
+// GSV is a 0.2 Hz log: three missed cycles (15 s) age the plot out.
+skyReset();
+feed(GSV_GP1);
+run('render()');
+check('sky before timeout', els.get('skyCard').hidden, false);
+run("for (const k in S.gsv) S.gsv[k].ms = performance.now() - 20000; render()");
+check('sky hidden after 20 s', els.get('skyCard').hidden, true);
+
+// A dropped link clears the sky with the rest of the live state.
+skyReset();
+feed(GSV_GP1);
+run('render()');
+run('onDisconnected(); render()');
+check('sky hidden after drop', els.get('skyCard').hidden, true);
+check('gsv state cleared', run('Object.keys(S.gsv).length'), 0);
+
+// Polar mapping: zenith in the centre, north up, east right.
+check('zenith at centre', run('skyXY(90, 0).map(v => Math.round(v)).join(",")'), '160,160');
+check('north on the rim', run('skyXY(0, 0).map(v => Math.round(v)).join(",")'), '160,30');
+check('east on the rim', run('skyXY(0, 90).map(v => Math.round(v)).join(",")'), '290,160');
+check('south on the rim', run('skyXY(0, 180).map(v => Math.round(v)).join(",")'), '160,290');
+
 console.log(`\n${checks - failures}/${checks} checks passed`);
 process.exit(failures ? 1 : 0);
