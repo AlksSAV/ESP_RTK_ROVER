@@ -16,6 +16,7 @@
 #include "config.h"
 #include "gnss_fix.h"
 #include "gnss_init.h"
+#include "gnss_settings.h"
 #include "status_led.h"
 #if USE_NTRIP
 #include "ntrip_client.h"
@@ -32,15 +33,52 @@ void gnssUartWrite(const uint8_t *data, size_t len) { GnssSerial.write(data, len
 static uint32_t bytesToPhone = 0;
 static uint32_t bytesToGnss = 0;
 
-// Kept for the whole run: an init fault has to stay visible in the LED pattern
-// and in the periodic stats line, not scroll away with the boot log.
-static GnssInitStatus gnssStatus = {GNSS_INIT_SKIPPED, 0, 0};
+// ---------------------------------------------------------------------------
+// USB NMEA output - the PC side of the rover
+// ---------------------------------------------------------------------------
+// The XIAO's USB-C port is a USB-Serial-JTAG controller, so the PC sees it as a
+// COM port (COMx on Windows, /dev/ttyACM0 on Linux). With
+// ARDUINO_USB_CDC_ON_BOOT that port is the debug console; with the usbNmea
+// flag set in the dashboard it becomes an NMEA output instead, and the console
+// goes quiet so the port carries nothing but sentences.
+//
+// One port, one owner: a reader that wants a clean NMEA stream cannot tolerate
+// [STAT] lines and boot logs in the middle of it, so the two modes are
+// exclusive rather than multiplexed. The flag is read once at boot and applied
+// before the receiver init sequence runs, because that sequence is the first
+// thing that logs.
+static bool usbNmeaEnabled = false;
 
+// Every translation unit gates its DBG() on usbNmeaMuted(), so the console is
+// silent from the first boot line onwards once the port belongs to NMEA. That
+// state is latched inside gnss_settings by usbNmeaLoad() - see usbNmeaApply().
 #if DEBUG_USB
-#define DBG(...) Serial.printf(__VA_ARGS__)
+#define DBG(...)                  \
+  do {                            \
+    if (!usbNmeaMuted())          \
+      Serial.printf(__VA_ARGS__); \
+  } while (0)
 #else
 #define DBG(...) ((void)0)
 #endif
+
+// Write the NMEA uplink to the USB port when it is configured for it.
+// Returns false when the port is busy - the caller keeps the data and retries,
+// exactly as bridgeWrite() does for a congested BLE link.
+static bool usbNmeaWrite(const uint8_t *data, size_t len) {
+  if (!usbNmeaEnabled) return true;
+  return Serial.write(data, len) == len;
+}
+
+// The port has to be opened before the receiver init sequence runs, because
+// that sequence logs through DBG() and would otherwise write into a port that
+// has already been handed to NMEA. Loading the flag here mutes the console
+// before the first line of the boot log.
+static void usbNmeaApply() { usbNmeaLoad(&usbNmeaEnabled); }
+
+// Kept for the whole run: an init fault has to stay visible in the LED pattern
+// and in the periodic stats line, not scroll away with the boot log.
+static GnssInitStatus gnssStatus = {GNSS_INIT_SKIPPED, 0, 0};
 
 // ---------------------------------------------------------------------------
 // Status LED
@@ -182,7 +220,11 @@ static bool pumpUplink() {
   // resumes mid-sentence when a client does connect. The bytes still go
   // through the fix reader - the LED has to work on a rover nobody is
   // connected to.
-  if (!bridgeReady()) {
+  //
+  // The USB NMEA output counts as a listener: a rover plugged into a PC with
+  // no phone attached is the normal case for that mode, and it must not be
+  // drained into the sink.
+  if (!bridgeReady() && !usbNmeaEnabled) {
     bool had = false;
     uint8_t sink[64];
     while (gnssHas()) {
@@ -215,6 +257,11 @@ static bool pumpUplink() {
   if (len < limit && (millis() - lastByte) < UPLINK_FLUSH_MS) return true;
 
   if (bridgeWrite(buf, len)) {
+    // The USB port is a third destination for the same bytes, and it is not
+    // part of bridgeReady(): a rover with no phone attached still has to feed a
+    // PC. A full port drops the chunk rather than stalling the whole bridge -
+    // the same trade the BLE link makes when its notify queue is full.
+    usbNmeaWrite(buf, len);
     bytesToPhone += len;
     len = 0;
   } else {
@@ -305,6 +352,9 @@ static void watchdogFeed() {}
 
 // ---------------------------------------------------------------------------
 #if DEBUG_USB
+// Written straight to the port rather than through DBG(): the stats line is
+// console-only by definition, and printStats() is never called while the port
+// belongs to NMEA (see the guard in loop()).
 static void printStats() {
   static uint32_t last = 0;
   static uint32_t upPrev = 0, downPrev = 0;
@@ -362,6 +412,11 @@ static void printStats() {
 // ---------------------------------------------------------------------------
 void setup() {
   ledInit();
+
+  // Before anything logs: the flag decides whether this port is a console or an
+  // NMEA output, and the receiver init below is the first thing that writes to
+  // it. The port is opened either way - an NMEA reader needs it enumerated.
+  usbNmeaApply();
 
 #if DEBUG_USB
   Serial.begin(115200);  // UART0 / USB console, separate from the GNSS UART
@@ -466,7 +521,9 @@ void loop() {
   batteryTick();
   ledTask();
 #if DEBUG_USB
-  printStats();
+  // The port belongs to NMEA while usbNmeaEnabled: a [STAT] line in the middle
+  // of a sentence stream is noise to the reader on the other end.
+  if (!usbNmeaEnabled) printStats();
 #endif
 
   // Yield when there is nothing to move. A tight loop() starves the idle task

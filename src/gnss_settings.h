@@ -69,3 +69,23 @@ void gnssSaveSettings(const GnssSettings *s);
 
 // "auto" / "ComNav" / "u-blox" / "Unicore" for the boot log and the dashboard.
 const char *gnssProtoName(uint8_t proto);
+
+// ---------------------------------------------------------------------------
+// USB NMEA output
+// ---------------------------------------------------------------------------
+// The XIAO's USB-C port is a USB-Serial-JTAG controller: the PC sees it as a
+// COM port, and with ARDUINO_USB_CDC_ON_BOOT it carries the debug console.
+// When usbNmea is on, the console goes quiet and the same port streams the
+// receiver's NMEA uplink instead - so u-center, QGIS or any other NMEA reader
+// on the PC gets a clean COM port with nothing but sentences.
+//
+// One port, one owner: the flag is stored in its own NVS namespace and applied
+// at boot, because the console has to be released before the first sentence is
+// written. The dashboard toggles it over /api/usb_nmea.
+void usbNmeaLoad(bool *out);
+void usbNmeaSave(bool on);
+
+// True once usbNmeaLoad() has seen the flag set. Every translation unit's DBG()
+// checks this: a debug line written into the port while it carries NMEA would
+// land in the middle of a sentence and break the reader's framing.
+bool usbNmeaMuted();

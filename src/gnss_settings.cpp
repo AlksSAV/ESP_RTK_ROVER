@@ -128,3 +128,37 @@ const char *gnssProtoName(uint8_t proto) {
       return "auto";
   }
 }
+
+// ---------------------------------------------------------------------------
+// USB NMEA output - see gnss_settings.h
+// ---------------------------------------------------------------------------
+// Its own namespace on purpose: the receiver settings are applied at boot by
+// the init sequence, this one is applied by main.cpp before the bridge starts,
+// and a flag written by the dashboard must not be swept along by a save of
+// something unrelated.
+namespace {
+constexpr const char *kSysNamespace = "sys";
+// Latched by usbNmeaLoad() and read by every DBG() macro: the port is either
+// the console or the NMEA output, and while it is the latter nothing else may
+// write to it.
+bool gUsbNmeaMuted = false;
+}
+
+void usbNmeaLoad(bool *out) {
+  *out = false;
+  gUsbNmeaMuted = false;
+  Preferences prefs;
+  if (!prefs.begin(kSysNamespace, true)) return;
+  *out = prefs.getBool("usbNmea", false);
+  gUsbNmeaMuted = *out;
+  prefs.end();
+}
+
+void usbNmeaSave(bool on) {
+  Preferences prefs;
+  if (!prefs.begin(kSysNamespace, false)) return;
+  prefs.putBool("usbNmea", on);
+  prefs.end();
+}
+
+bool usbNmeaMuted() { return gUsbNmeaMuted; }

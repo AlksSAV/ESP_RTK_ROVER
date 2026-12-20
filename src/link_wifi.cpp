@@ -34,7 +34,11 @@
 #endif
 
 #if DEBUG_USB
-#define DBG(...) Serial.printf(__VA_ARGS__)
+#define DBG(...)                  \
+  do {                            \
+    if (!usbNmeaMuted())          \
+      Serial.printf(__VA_ARGS__); \
+  } while (0)
 #else
 #define DBG(...) ((void)0)
 #endif
@@ -143,6 +147,23 @@ static void handlePostGnss() {
       (unsigned)s.proto, (unsigned long)s.baud,
       s.port[0] ? s.port : "default", (unsigned)s.baselineCm,
       (unsigned)s.poleLenCm, (unsigned)s.rateHz);
+  httpServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+// The USB-C port: debug console or NMEA output. Stored in NVS and applied at
+// boot - the console has to be released before the first sentence is written,
+// which is why the flag is read once in setup() rather than checked per byte.
+static void handleGetUsbNmea() {
+  bool on = false;
+  usbNmeaLoad(&on);
+  httpServer.send(200, "application/json",
+                  String("{\"enabled\":") + (on ? "true" : "false") + "}");
+}
+
+static void handlePostUsbNmea() {
+  const bool on = httpServer.hasArg("enabled") && httpServer.arg("enabled") == "1";
+  usbNmeaSave(on);
+  DBG("[USB] NMEA output %s\n", on ? "on" : "off");
   httpServer.send(200, "application/json", "{\"ok\":true}");
 }
 
@@ -344,6 +365,8 @@ void linkWiFiBegin() {
 
   httpServer.on("/api/gnss", HTTP_GET, handleGetGnss);
   httpServer.on("/api/gnss", HTTP_POST, handlePostGnss);
+  httpServer.on("/api/usb_nmea", HTTP_GET, handleGetUsbNmea);
+  httpServer.on("/api/usb_nmea", HTTP_POST, handlePostUsbNmea);
   httpServer.on("/api/battery", HTTP_GET, handleGetBattery);
 
   // OTA needs the Content-Type header to tell a multipart upload from a raw

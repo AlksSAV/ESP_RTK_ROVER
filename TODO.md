@@ -46,6 +46,15 @@
       `gnss_init*.cpp`, `/api/gnss`, селектор Rate в карточке Receiver. Проверено сборкой
       и тестом дашборда; на живом приёмнике — `replay_boot.py <port> <gnss_port> 10` /
       `ubx_init_check.py <port> 10`.
+- [x] **NMEA по USB-COM** — порт USB-C (USB-Serial-JTAG) отдаёт тот же uplink, что
+      и телефон: по умолчанию это отладочная консоль, а по флагу `usbNmea` в NVS
+      консоль замолкает и порт несёт только NMEA (ПК видит его как COMx / ttyACM0).
+      Флаг ставится в дашборде (вкладка Receiver, `GET/POST /api/usb_nmea`) и
+      применяется при загрузке. Реализовано: `src/gnss_settings.cpp/h`
+      (`usbNmeaLoad/Save`, namespace `sys`), `src/main.cpp` (`usbNmeaApply`,
+      `usbNmeaWrite`, гейт для `DBG` и `[STAT]`), `src/link_wifi.cpp`, карточка
+      Receiver в `web/rtk-monitor.html`, тест 22 в `tools/test_dashboard.mjs`.
+      Проверено сборкой (обе среды) и тестом дашборда; на живом порту не проверялось.
 - [ ] **Профили динамики «пеший / авто / лодка»** — вместо одного `GNSS_UBX_DYNMODEL`.
       Терминология только u-blox (PORT/PED/AUTOMOT/SEA); у ComNav это `SET APPSCENE`
       (Survey/Robot/Car/Uav/Air/Space — морского нет), у Unicore `MODE ROVER`

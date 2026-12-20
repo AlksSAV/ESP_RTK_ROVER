@@ -11,6 +11,7 @@
 #include <freertos/stream_buffer.h>
 
 #include "config.h"
+#include "gnss_settings.h"  // usbNmeaMuted()
 #include "link.h"
 
 static char deviceName[32];  // LINK_DEVICE_NAME + "-XXXX", filled in linkBegin()
@@ -29,7 +30,11 @@ static volatile uint16_t connHandle = BLE_HS_CONN_HANDLE_NONE;
 static volatile uint16_t notifyMax = 20;  // pre-MTU-exchange default (23-3)
 
 #if DEBUG_USB
-#define DBG(...) Serial.printf(__VA_ARGS__)
+#define DBG(...)                  \
+  do {                            \
+    if (!usbNmeaMuted())          \
+      Serial.printf(__VA_ARGS__); \
+  } while (0)
 #else
 #define DBG(...) ((void)0)
 #endif

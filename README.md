@@ -41,6 +41,9 @@ The firmware:
   USB cable needed
 - **reports the battery pack voltage and charge estimate** тАФ a 1S LiPo through a 1:2 divider
   on the XIAO ADC, shown in the dashboard and the `[STAT]` line
+- **can stream NMEA out of its own USB-C port** тАФ the port is a COM port on the PC
+  (`COMx` / `/dev/ttyACM0`), so u-center, QGIS or an NTRIP client read the rover like any
+  other receiver; toggle in the dashboard, applied at boot
 - **ships a browser dashboard** for live diagnostics
 
 ---
@@ -192,7 +195,30 @@ The same image works with a ComNav K803, a u-blox F9P / X20P and a Unicore UM980
 
 After the first flash, later updates do not need the cable: the **Receiver** tab of the dashboard
 has a **Firmware update** card that uploads a new `firmware.bin` over the Wi-Fi AP and reboots
-into it. See [FLASHING.md → OTA update over Wi-Fi](FLASHING.md#ota-update-over-wi-fi).
+into it. See [FLASHING.md тЖТ OTA update over Wi-Fi](FLASHING.md#ota-update-over-wi-fi).
+
+---
+
+## USB port: console or NMEA output
+
+The XIAO's USB-C connector is a USB-Serial-JTAG controller, so a PC sees the rover as a COM
+port (`COMx` on Windows, `/dev/ttyACM0` on Linux). By default that port carries the debug
+console: the boot log, the receiver init transcript and the `[STAT]` line every 5 s.
+
+The **Receiver** tab of the dashboard has a **USB NMEA output** checkbox. With it ticked the
+port streams the receiver's NMEA instead, and the console goes quiet:
+
+- the boot log and `[STAT]` lines stop, so a reader sees nothing but sentences;
+- the stream is the same uplink the phone gets over BLE and Wi-Fi, at the configured rate;
+- the flag is stored in NVS and **applied at boot** тАФ the console has to be released before
+  the first sentence is written, so after saving, reboot the rover.
+
+The port has one owner at a time: it is either the console or the NMEA output, never both.
+Corrections still come in over BLE, Wi-Fi or the on-board NTRIP client тАФ the USB port is
+output-only.
+
+To get the console back, untick the checkbox and reboot, or hold the board in bootloader and
+flash a fresh image (NVS is not erased by a normal flash).
 
 ---
 

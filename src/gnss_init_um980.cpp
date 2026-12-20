@@ -37,7 +37,11 @@
 #if GNSS_INIT_UM980
 
 #if DEBUG_USB
-#define DBG(...) Serial.printf(__VA_ARGS__)
+#define DBG(...)                  \
+  do {                            \
+    if (!usbNmeaMuted())          \
+      Serial.printf(__VA_ARGS__); \
+  } while (0)
 #else
 #define DBG(...) ((void)0)
 #endif

@@ -14,6 +14,7 @@
 #include <WiFiClient.h>
 
 #include "config.h"
+#include "gnss_settings.h"  // usbNmeaMuted()
 #include "ntrip_client.h"
 
 // Implemented in main.cpp - writes RTCM3 directly to the GNSS UART.
@@ -22,7 +23,11 @@ extern void gnssUartWrite(const uint8_t *data, size_t len);
 #if USE_NTRIP
 
 #if DEBUG_USB
-#define DBG(...) Serial.printf(__VA_ARGS__)
+#define DBG(...)                  \
+  do {                            \
+    if (!usbNmeaMuted())          \
+      Serial.printf(__VA_ARGS__); \
+  } while (0)
 #else
 #define DBG(...) ((void)0)
 #endif

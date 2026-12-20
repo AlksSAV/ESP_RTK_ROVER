@@ -691,5 +691,16 @@ check('north on the rim', run('skyXY(0, 0).map(v => Math.round(v)).join(",")'), 
 check('east on the rim', run('skyXY(0, 90).map(v => Math.round(v)).join(",")'), '290,160');
 check('south on the rim', run('skyXY(0, 180).map(v => Math.round(v)).join(",")'), '160,290');
 
+// --- 22. USB NMEA output toggle -----------------------------------------
+// The flag lives in NVS and is applied at boot, so the dashboard only has to
+// read it into the checkbox and write it back on Save. The endpoint exists only
+// on the rover's own HTTP server, like the receiver and NTRIP settings.
+console.log('\n22. USB NMEA output toggle');
+check('usb nmea checkbox', html.includes('id="usbNmea"'), true);
+check('usb nmea label', html.includes('for="usbNmea"'), true);
+check('usb nmea endpoint', html.includes("'/api/usb_nmea'"), true);
+check('usb nmea loader defined', typeof run('loadUsbNmea') === 'function', true);
+check('usb nmea loaded on rover wifi', html.includes('loadUsbNmea();'), true);
+
 console.log(`\n${checks - failures}/${checks} checks passed`);
 process.exit(failures ? 1 : 0);

@@ -438,6 +438,10 @@
       <label>UM982 baseline (cm)<input type="number" id="gnssBaseline" value="0" min="0" max="65535"></label>
       <label>Pole length (cm)<input type="number" id="gnssPoleLen" value="0" min="0" max="65535" placeholder="0 = off"></label>
     </div>
+    <div class="form-check">
+      <input type="checkbox" id="usbNmea">
+      <label for="usbNmea">USB NMEA output — the USB-C port streams NMEA instead of the debug console</label>
+    </div>
     <div class="form-row">
       <button class="primary" id="btnSaveGnss">Save</button>
     </div>
@@ -1790,6 +1794,21 @@ async function loadGnssSettings() {
 }
 
 // --------------------------------------------------------------------------
+// USB NMEA output - the USB-C port as a COM port for a PC or an Android phone
+// --------------------------------------------------------------------------
+// Stored in NVS and applied at boot: the console has to be released before the
+// first sentence is written, so the rover reboots into the new mode rather
+// than switching the port under a running stream.
+async function loadUsbNmea() {
+  try {
+    const r = await fetch('/api/usb_nmea');
+    if (!r.ok) return;
+    const s = await r.json();
+    $('usbNmea').checked = !!s.enabled;
+  } catch (e) {}
+}
+
+// --------------------------------------------------------------------------
 // Battery - pack voltage and charge estimate. The rover's HTTP server is only
 // reachable over the Wi-Fi AP, so the card stays hidden over BLE.
 // --------------------------------------------------------------------------
@@ -1815,13 +1834,20 @@ $('btnSaveGnss').addEventListener('click', async () => {
     poleLenCm: $('gnssPoleLen').value,
     rateHz: $('gnssRate').value,
   });
+
+  // Saved first on its own endpoint: the flag is read at boot, so it needs its
+  // own POST rather than riding along with the receiver settings.
+  const usbBody = new URLSearchParams({ enabled: $('usbNmea').checked ? '1' : '0' });
+
   try {
     await fetch('/api/gnss', { method: 'POST', body });
+    await fetch('/api/usb_nmea', { method: 'POST', body: usbBody });
     // The pole length only drives the dashboard's own recomputation, so it
     // takes effect immediately; the receiver settings still need a reboot.
     S.poleLenCm = Number($('gnssPoleLen').value) || 0;
     S.dirty = true;
-    $('gnssStatus').textContent = 'Saved — reboot the rover to apply receiver settings';
+    $('gnssStatus').textContent =
+      'Saved — reboot the rover to apply receiver settings and the USB port mode';
   } catch (e) {
     $('gnssStatus').textContent = 'Save failed';
   }
@@ -1926,6 +1952,7 @@ if (onRoverWifi) {
   $('otaCard').hidden = false;
   loadNtripSettings();
   loadGnssSettings();
+  loadUsbNmea();
   loadBattery();
   setInterval(loadBattery, 5000);
   connectWs();
