@@ -3,7 +3,7 @@
 **A DIY centimetre-accurate GNSS rover — one firmware, several multi-band receivers.**
 
 <p align="center">
-  <b><a href="web/rtk-monitor.html">🛰️ Live Dashboard</a></b> ·
+  <a href="web/rtk-monitor.html">🛰️ Live Dashboard</a> ·
   <a href="HARDWARE.md">🔧 Hardware</a> ·
   <a href="COMMANDS.md">📡 K803 Commands</a> ·
   <a href="FLASHING.md">📖 Flashing</a>
