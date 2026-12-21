@@ -127,18 +127,26 @@ be verified before it is wired to the ESP32. Target firmware HPG 1.51 (PROTVER 2
 | `ubx_diag.py` | antenna status through `MON-RF`, plus `NAV-SAT` |
 | `ubx_gnss.py` | enabled signal masks through `CFG-GNSS` — `CFG-VALGET` NAKs on HPG 1.51, so this is the only readable view |
 | `ubx_init_check.py` | replays the firmware's F9P boot sequence, message for message, and prints ACK / NAK / silence for each |
+| `ubx_nmea_rate.py` | applies the firmware's NMEA split at 2/5/10 Hz and measures the interval and frequency of each sentence type on UART1 |
 | `ubx_nmea.py` | prints NMEA on the USB port; the firmware enables NMEA on UART1 only, so this turns it on in the RAM layer (lost on a power cycle, flash untouched) |
 
 ```powershell
 python tools/ubx_probe.py COM25          # who is on this port, at what baud
 python tools/ubx_init_check.py COM25     # does the firmware's own sequence land?
 python tools/ubx_init_check.py COM25 10  # ... at 10 Hz instead of 1 Hz
+python tools/ubx_nmea_rate.py COM25      # measure intervals at 2, 5 and 10 Hz
 python tools/ubx_diag.py COM25           # is the antenna powered and heard?
 ```
 
 `ubx_init_check.py` takes the NMEA rate as a second argument (`1`, `2`, `5` or `10`, default `1`):
 it sets `CFG-RATE` and the `CFG-MSG` rate of GGA, GSA, RMC and VTG, leaving GST and ZDA at 1 Hz
 and asking GSV once every 5 seconds (`5 × RATE` epochs) — the same split the firmware uses.
+
+`ubx_nmea_rate.py` takes the port and, optionally, the rates to test (default `2 5 10`). It
+configures the receiver the same way — classic `CFG-*` on the F9P, `CFG-VALSET` on the X20P —
+timestamps every sentence on UART1 for 12 s per rate and prints the expected versus measured
+frequency (GGA/GSA/RMC/VTG = RATE, GST/ZDA = 1 Hz, GSV = 0.2 Hz per constellation). Configuration
+is RAM only: a power cycle restores the previous state.
 
 `ubx_init_check.py` is what found the two faults a healthy receiver hides: RTCM3 is protocol bit
 `0x20`, not `0x0004` (that one is RTCM2), and a `CFG-PRT` was skipped whenever the baud already
