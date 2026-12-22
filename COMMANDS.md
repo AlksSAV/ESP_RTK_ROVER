@@ -937,7 +937,9 @@ link is fine and only those commands are unsupported.
   never fixes — visible as a persistent warning, not as missing data.
 - **No reply.** If `LOG VERSION` gets no answer, the entire sequence aborts after ~2 s
   (instead of wasting ~13 s on dead commands). The boot log says `init NO REPLY` and
-  `[STAT]` shows `GNSS NO REPLY` until the receiver is wired correctly.
+  `[STAT]` shows `GNSS NO REPLY` until the receiver is wired correctly. The UART is put
+  back on the configured baud rather than left at the last rate the scan tried (usually
+  4800), so a receiver that boots late and starts streaming is still readable by the bridge.
 - **Silence is retried, rejection is not.** A command that answers nothing is re-sent (up to
   `maxRetries` times) — a receiver that was mid-log can miss one. A command answered
   `Invalid` is never retried: the reply proves the UART is alive and the command is genuinely

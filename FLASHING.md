@@ -235,7 +235,7 @@ USB re-enumerates.
 
 ```
 [GNSS] rover init: protocol=auto, target baud=115200, port=default
-[GNSS] NO REPLY - no receiver answered on UART at any standard rate
+[GNSS] NO REPLY - no receiver answered on UART at any standard rate, UART returned to 115200 baud
 [BLE] advertising as "ESP32-RTK-4AAE" (xx:xx:xx:xx:4a:ae)
 [SYS] watchdog 5000 ms
 [SYS] ESP32-RTK-4AAE via BLE - UART1 @ 115200 (RX=GPIO17, TX=GPIO16) - init NO REPLY (receiver not answering)

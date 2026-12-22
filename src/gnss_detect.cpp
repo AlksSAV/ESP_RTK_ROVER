@@ -104,8 +104,14 @@ GnssInitStatus gnssInit(HardwareSerial &ser) {
   if (!foundProto) {
     st.result = GNSS_INIT_NO_REPLY;
     st.noReply = 1;
+    // Put the UART back on the configured baud instead of leaving it at the
+    // last rate the scan tried (usually 4800): a receiver that boots late
+    // starts streaming at its own configured rate, and the bridge must be
+    // listening there to read that stream.
+    ser.updateBaudRate(cfg.baud);
+    st.baud = cfg.baud;
     DBG("[GNSS] NO REPLY - no receiver answered on UART at any standard "
-        "rate\n");
+        "rate, UART returned to %lu baud\n", (unsigned long)cfg.baud);
     return st;
   }
 
