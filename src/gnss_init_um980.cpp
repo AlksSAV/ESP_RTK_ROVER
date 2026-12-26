@@ -282,8 +282,10 @@ GnssInitStatus gnssInitUnicore(HardwareSerial &ser, const GnssSettings &cfg,
     while (ser.available()) ser.read();
     sendCmd(ser, "VERSION", GNSS_CMD_WAIT_MS);
   } else {
+    // 460800 / 921600 are valid Unicore rates (manual V2 EN R1.16 Table 4-3);
+    // a UM982 left at 460800 answers nothing below it, so they are scanned too.
     static const uint32_t kBauds[] = {targetBaud, 38400, 9600, 57600, 19200,
-                                      230400};
+                                      230400,     460800, 921600};
     for (size_t i = 0; i < sizeof(kBauds) / sizeof(kBauds[0]) && !found; ++i) {
       ser.updateBaudRate(kBauds[i]);
       delay(50);
@@ -305,11 +307,14 @@ GnssInitStatus gnssInitUnicore(HardwareSerial &ser, const GnssSettings &cfg,
   }
   DBG("[GNSS] receiver answered at %lu baud\n", (unsigned long)found);
 
-  // The banner names the model ("#VERSION,98,...;UM980,R4.10Build25621,..."),
-  // which is what decides rover mode versus dual-antenna heading mode.
+  // The banner names the model ("#VERSION,98,...;UM960,R4.10Build11147,..." or
+  // ";UM980,..." / ";UM982,..."), which is what decides rover mode versus
+  // dual-antenna heading mode. "UM9" matches the whole Unicore N4 family - the
+  // single-antenna UM960 / UM980 and the dual-antenna UM982 - so the banner is
+  // labelled correctly and only a UM982 takes the heading branch below.
   char model[8] = "UM980";
   bool isUm982 = false;
-  if (const char *m = strstr(resp, "UM98")) {
+  if (const char *m = strstr(resp, "UM9")) {
     memcpy(model, m, 5);
     model[5] = '\0';
     isUm982 = strstr(resp, "UM982") != nullptr;

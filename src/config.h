@@ -24,7 +24,14 @@
 // Default UART baud, used until the dashboard stores another one in NVS.
 // The boot probe scans the standard rates, so the receiver does not have to
 // start at this speed.
-#define GNSS_BAUD 115200
+//
+// 230400 is the working rate every supported receiver documents: ComNav V3.1
+// command COM, Unicore N4 manual V2 EN R1.16 Table 4-3 and u-blox all list it,
+// and it carries the NMEA and RTCM traffic with room to spare. The higher
+// rates are left to the dashboard: 460800 / 921600 are documented for ComNav
+// and Unicore, while u-blox takes any 32-bit value and its manual names no
+// maximum, so a default above 230400 would be a guess for one of the three.
+#define GNSS_BAUD 230400
 
 // Tie GNSS GND to the board GND. The receiver draws 150-300 mA during
 // acquisition; feed it from VBUS, not from a 3V3 regulator.

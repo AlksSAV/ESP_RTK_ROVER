@@ -98,7 +98,7 @@ Identify the pins on **your** board before powering anything:
 
 ## Wiring — XIAO ESP32-C6
 
-Every receiver — K803, u-blox F9P / X20P, Unicore UM980 or UM982 — uses the same wiring:
+Every receiver — K803, u-blox F9P / X20P, Unicore UM960 / UM980 or UM982 — uses the same wiring:
 `UART1`, `PIN_GNSS_RX=17`, `PIN_GNSS_TX=16`. A second antenna on a UM982 goes into the
 receiver's own RF connector, not into the ESP32.
 
@@ -247,7 +247,7 @@ the ground point, so a tilted pole still reports the right point:
 - This is a dashboard-only recomputation: the receiver is not configured with the pole length,
   and the antenna position itself is never rewritten. Tilt compensation therefore needs a live
   `$GNHPR` (the card disappears with it) and only applies to a UM982 mounted this way — the K803,
-  the u-blox boards and a single-antenna UM980 have no attitude to use.
+  the u-blox boards and a single-antenna UM960 / UM980 have no attitude to use.
 
 Nothing extra is wired to the ESP32: both antennas go into the receiver's own RF connectors and
 the UART stays the same four wires as above.

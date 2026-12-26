@@ -30,9 +30,13 @@
 
 namespace {
 
-// Rates a receiver may be found at, target baud first (see gnssInit).
+// Rates a receiver may be found at, target baud first (see gnssInit). The high
+// end covers what a Unicore may be left at by UPrecise: manual V2 EN R1.16
+// Table 4-3 lists 460800 and 921600 as valid, and a unit saved at either is
+// invisible to a scan that stops at 230400 - a real UM982 was found sitting at
+// 460800 and answered nothing below it.
 static const uint32_t kRates[] = {GNSS_BAUD, 38400, 9600, 230400, 57600,
-                                  19200,    4800};
+                                  19200,    4800,   460800, 921600};
 
 }  // namespace
 

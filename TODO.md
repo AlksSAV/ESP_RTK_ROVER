@@ -21,6 +21,16 @@
       Реализовано: `src/gnss_detect.cpp` (диспетчер + пробы), `src/gnss_settings.cpp/h`
       (NVS), `src/gnss_init.cpp` / `gnss_init_ubx.cpp` / `gnss_init_um980.cpp`
       (NVS), HTTP API `/api/gnss`, карточка Receiver в дашборде.
+      Одноантенная последовательность Unicore проверена на живом **UM960**
+      (R4.10Build11147, мануал V2 EN R1.16): `UNLOG` / `MODE ROVER` / NMEA 1–10 Гц /
+      `BESTNAVA` / `CONFIG PPS` приняты, `GPTHS` / `GPHPR` отклонены (это UM982-only).
+      Детектор модели в `gnss_init_um980.cpp` ловит `UM9` вместо `UM98`, чтобы баннер
+      UM960 подписывался верно. Heading-режим UM982 на живом железе не проверялся.
+      Полевой прогон с антенной — отдельно (в помещении fix не дождаться).
+      Дефолтная скорость UART изменена с 115200 на **230400** — задокументирована у всех
+      трёх семейств (ComNav V3.1, Unicore R1.16 Table 4-3, u-blox). Проверено на живом
+      X20P: `CFG-VALSET` 230400 (RAM) → ACK, MON-VER ALIVE, NMEA-поток чистый. Boot-скан
+      расширен до 921600 (460800/921600 в `kRates[]` и Unicore `kBauds[]`).
 - [ ] **Поддержка Bynav BY5019C (M10) из upstream** — в upstream (коммит `b78accb`,
       тег `v1.1.0`) добавлен чип Bynav BY5019C: преамбула `LOG VERSION`, команды
       `UNLOGALL`, `FIX NONE`, `RTKTYPE ROVER`, `INTERFACEMODE COM2 AUTO BYNAV`,

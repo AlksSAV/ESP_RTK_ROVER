@@ -56,7 +56,8 @@ pio device monitor -p COM7   # ...on a specific port
 There is one rover image, not one per receiver. At boot it scans the UART at the standard rates
 and probes each protocol — u-blox (`MON-VER`), Unicore (`VERSION` banner), ComNav (`LOG VERSION`)
 — and configures whichever answers. A UM982 is recognised by its banner and gets the dual-antenna
-heading sequence; the u-blox path (classic `CFG-*` vs `CFG-VALSET`) is picked the same way.
+heading sequence; a UM960 / UM980 gets the plain rover sequence; the u-blox path (classic `CFG-*`
+vs `CFG-VALSET`) is picked the same way.
 
 For a **link test with no receiver wired at all** (`nmea_sim.cpp` reports a fixed position with
 GGA quality 4, so BLE, the Wi-Fi AP, a GIS app and the status LED — steady green — can all be
@@ -81,7 +82,7 @@ applied on the next boot; the boot log prints what was detected.
 | Setting | Default | Why you would touch it |
 |---|---|---|
 | Protocol | `Auto-detect` | Force one protocol when the board is wired to a known receiver |
-| UART baud | `115200` | The rate the receiver should run at. The boot scan finds it at any rate and moves it here |
+| UART baud | `230400` | The rate the receiver should run at. The boot scan finds it at any rate and moves it here |
 | Receiver port | family default | `COM3` for a ComNav, `COM1` for a Unicore. Every log command names it — a wrong value means commands that are accepted but configure a port nothing listens to. Empty = the family default |
 | UM982 baseline (cm) | `0` | Measured distance between the two antenna phase centres. `0` lets the receiver measure it itself |
 | Pole length (cm) | `0` | UM982 tilt compensation: the distance from the ANT1 phase centre down the pole to the ground point. `0` turns the recomputation off — see [HARDWARE.md → Two antennas](HARDWARE.md#two-antennas-um982) |
@@ -194,8 +195,8 @@ USB re-enumerates.
 ### Normal boot (all commands accepted)
 
 ```
-[GNSS] rover init: protocol=auto, target baud=115200, port=default
-[GNSS] detected ComNav at 115200 baud
+[GNSS] rover init: protocol=auto, target baud=230400, port=default
+[GNSS] detected ComNav at 230400 baud
 [GNSS] ComNav rover init on COM3
 [>] INTERFACEMODE COMPASS COMPASS ON
 [<] $command,INTERFACEMODE COMPASS COMPASS ON,response: OK*…
@@ -206,18 +207,18 @@ USB re-enumerates.
 …
 [>] INTERFACEMODE COM3 AUTO NMEA ON
 [<] $command,INTERFACEMODE COM3 AUTO NMEA ON,response: OK*…
-[GNSS] init done - COM3 is in RTCM auto-detect mode at 115200 baud
+[GNSS] init done - COM3 is in RTCM auto-detect mode at 230400 baud
 [BLE] advertising as "ESP32-RTK-4AAE" (xx:xx:xx:xx:4a:ae)
 [SYS] watchdog 5000 ms
-[SYS] ESP32-RTK-4AAE via BLE - UART1 @ 115200 (RX=GPIO17, TX=GPIO16)
+[SYS] ESP32-RTK-4AAE via BLE - UART1 @ 230400 (RX=GPIO17, TX=GPIO16)
 [STAT] BLE waiting  up 0 B/s (0)  down 0 B/s (0)
 ```
 
 ### Warning (some commands rejected)
 
 ```
-[GNSS] rover init: protocol=auto, target baud=115200, port=default
-[GNSS] detected ComNav at 115200 baud
+[GNSS] rover init: protocol=auto, target baud=230400, port=default
+[GNSS] detected ComNav at 230400 baud
 [GNSS] ComNav rover init on COM3
 …
 [>] SET APPSCENE Survey
@@ -227,18 +228,18 @@ USB re-enumerates.
 [GNSS] init done with 1 REJECTED command(s)
 [BLE] advertising as "ESP32-RTK-4AAE" (xx:xx:xx:xx:4a:ae)
 [SYS] watchdog 5000 ms
-[SYS] ESP32-RTK-4AAE via BLE - UART1 @ 115200 (RX=GPIO17, TX=GPIO16) - init WARN (rejected=1, noReply=0)
+[SYS] ESP32-RTK-4AAE via BLE - UART1 @ 230400 (RX=GPIO17, TX=GPIO16) - init WARN (rejected=1, noReply=0)
 [STAT] BLE waiting  up 0 B/s (0)  down 0 B/s (0)  GNSS WARN rejected=1
 ```
 
 ### No reply (receiver not answering)
 
 ```
-[GNSS] rover init: protocol=auto, target baud=115200, port=default
-[GNSS] NO REPLY - no receiver answered on UART at any standard rate, UART returned to 115200 baud
+[GNSS] rover init: protocol=auto, target baud=230400, port=default
+[GNSS] NO REPLY - no receiver answered on UART at any standard rate, UART returned to 230400 baud
 [BLE] advertising as "ESP32-RTK-4AAE" (xx:xx:xx:xx:4a:ae)
 [SYS] watchdog 5000 ms
-[SYS] ESP32-RTK-4AAE via BLE - UART1 @ 115200 (RX=GPIO17, TX=GPIO16) - init NO REPLY (receiver not answering)
+[SYS] ESP32-RTK-4AAE via BLE - UART1 @ 230400 (RX=GPIO17, TX=GPIO16) - init NO REPLY (receiver not answering)
 [STAT] BLE waiting  up 0 B/s (0)  down 0 B/s (0)  GNSS NO REPLY
 ```
 
@@ -296,17 +297,17 @@ per-message ACK line and the final verdict:
 
 ```
 [GNSS] u-blox rover init (UBX)
-[GNSS] receiver answered at 115200 baud
+[GNSS] receiver answered at 230400 baud
 [UBX] receiver firmware: …
 [GNSS] config path: classic CFG-* (fw …, PROTVER 27.50)
-[GNSS] UART1 at 115200 baud: UBX+RTCM3 in, UBX+NMEA out
+[GNSS] UART1 at 230400 baud: UBX+RTCM3 in, UBX+NMEA out
 [UBX] CFG-RATE                 ACK
 [UBX] CFG-NAV5                 ACK
 [UBX] CFG-TMODE3               NAK
 [UBX] VALSET TMODE=0           ACK
 [UBX] VALSET ANT-VOLTCTRL      ACK
 [UBX] VALSET save              ACK
-[GNSS] init done - u-blox is a 1 Hz RTK rover at 115200 baud
+[GNSS] init done - u-blox is a 1 Hz RTK rover at 230400 baud
 ```
 
 On an X20P the same boot reports `config path: CFG-VALSET keys (fw …, PROTVER 50.11)` and the

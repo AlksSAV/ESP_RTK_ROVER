@@ -18,15 +18,15 @@ antenna, turned into a BLE RTK rover that any mobile GIS app can talk to.
 
 The bridge is **receiver-agnostic**: the firmware configures whichever receiver is attached over
 its own protocol at boot, then passes bytes both ways. The same board, wiring and phone apps work
-with a **ComNav K803**, a **u-blox ZED-F9P / X20P**, a **Unicore UM980** or a **Unicore UM982**
-with two antennas.
+with a **ComNav K803**, a **u-blox ZED-F9P / X20P**, a **Unicore UM960 / UM980** or a **Unicore
+UM982** with two antennas.
 
 ```
   phone  (NTRIP client + GIS app)
     │   RTCM3 down  ·  NMEA up
     │   Bluetooth LE
   XIAO ESP32C6
-    │   UART 115200
+    │   UART 230400
   GNSS receiver  ──  external antenna on the pole
 ```
 
@@ -75,7 +75,7 @@ Use at your own risk.
 
 | Item |
 |---|
-| A multi-band GNSS/RTK receiver board — **ComNav K803**, **u-blox ZED-F9P / X20P**, **Unicore UM980** or **Unicore UM982** |
+| A multi-band GNSS/RTK receiver board — **ComNav K803**, **u-blox ZED-F9P / X20P**, **Unicore UM960 / UM980** or **Unicore UM982** |
 | [Seeed Studio XIAO ESP32C6](https://www.seeedstudio.com/Seeed-Studio-XIAO-ESP32C6-p-5884.html) |
 | **Beitian BT-800D** antenna, on the pole above the electronics |
 | USB power bank, wire, heat-shrink |
@@ -114,7 +114,7 @@ one was found. No build flags, no laptop, no u-center.
 |---|---|---|
 | **ComNav K803** | ComNav ASCII (`INTERFACEMODE`, `LOG`) | `<VERSION` / `GPSCARD` in the `LOG VERSION` answer |
 | **u-blox ZED-F9P / ZED-X20P** | UBX (`CFG-*` / `CFG-VALSET`) | a checksum-verified `MON-VER` frame |
-| **Unicore UM980** | Unicore ASCII | `#VERSION` banner |
+| **Unicore UM960 / UM980** | Unicore ASCII | `#VERSION` banner |
 | **Unicore UM982** (two antennas) | Unicore ASCII + heading mode | `#VERSION` banner naming UM982 |
 
 **ComNav K803** — the ESP32 drives it over ComNav ASCII: `INTERFACEMODE` puts the port into RTCM
@@ -127,14 +127,17 @@ generations and the choice is made at boot by probing: F9P (HPG 1.51) uses the c
 through `CFG-VALSET` keys. The boot log prints which path was taken. It sets a 1 Hz rover with a
 carried-pole dynamic model, powers the active antenna, and clears any leftover base-station TMODE.
 
-**Unicore UM980** — configured over the Unicore ASCII command set: `VERSION` finds the baud, the
-port moves to the configured baud, `UNLOG` clears the stream, `MODE ROVER` clears a base setting,
-and NMEA starts at 1 Hz. RTCM3 corrections need no setup — the receiver identifies the format on
-its own.
+**Unicore UM960 / UM980** — configured over the Unicore ASCII command set: `VERSION` finds the
+baud, the port moves to the configured baud, `UNLOG` clears the stream, `MODE ROVER` clears a base
+setting, and NMEA starts at 1 Hz. RTCM3 corrections need no setup — the receiver identifies the
+format on its own.
 
-> ⚠️ **The UM980 sequence has not been run against a real unit yet.** The syntax is taken from the
-> Unicore N4 Reference Commands Manual (V2 EN R1.13) and from what a shipped UM980 was measured to
-> answer — the boot log is where to confirm it on hardware.
+> ✅ **The single-antenna Unicore sequence is verified on a real UM960** (R4.10Build11147,
+> command manual V2 EN R1.16): `UNLOG`, `MODE ROVER`, GGA/RMC/GSV/GST/GSA/VTG/ZDA at 1–10 Hz,
+> `BESTNAVA` and `CONFIG PPS …` are all accepted, and `GPTHS` / `GPHPR` are the only ones
+> refused — they belong to the dual-antenna UM982 and are not sent to a UM960 / UM980. The syntax
+> is taken from the Unicore N4 Reference Commands Manual (V2 EN R1.13) and from what a shipped
+> UM980 was measured to answer.
 
 **Unicore UM982** — the same Unicore ASCII sequence, plus the two-antenna heading engine. The
 banner decides the model, so no separate build is needed: on a UM982 the firmware sends
@@ -164,7 +167,7 @@ length are stored in flash and edited from the dashboard (**Receiver** tab at
 | Setting | Default | Meaning |
 |---|---|---|
 | Protocol | `Auto-detect` | Force one protocol instead of probing, e.g. when a board is wired to a known receiver |
-| UART baud | `115200` | The rate the receiver is configured to. The boot scan still finds it at any other rate and moves it here |
+| UART baud | `230400` | The rate the receiver is configured to. The boot scan still finds it at any other rate and moves it here |
 | Receiver port | family default | `COM3` for a ComNav, `COM1` for a Unicore. Every log command names it, so a wrong value means commands that are accepted but configure a port nothing listens to. Empty = the family default |
 | Rate | `1 Hz` | Navigation and NMEA rate: `1`, `2`, `5` or `10` Hz. GGA, GSA, RMC and VTG follow it, as does the native engine log (`UBX-NAV-PVT`, `BESTPOSA`, `BESTNAVA`); GST and ZDA stay at 1 Hz, and GSV is asked for once every 5 seconds (0.2 Hz) — a GSV frame is duplicated per constellation and only feeds the satellite list, so at the navigation rate it would dominate the UART |
 | UM982 baseline (cm) | `0` | Measured distance between the two antenna phase centres. `0` lets the receiver measure it itself |
@@ -190,8 +193,8 @@ pio run -t upload    # XIAO ESP32C6, universal image (any supported receiver)
 pio device monitor   # console @ 115200
 ```
 
-The same image works with a ComNav K803, a u-blox F9P / X20P and a Unicore UM980 / UM982 — see
-[Supported receivers](#supported-receivers). Details: **[FLASHING.md](FLASHING.md)**
+The same image works with a ComNav K803, a u-blox F9P / X20P and a Unicore UM960 / UM980 / UM982 —
+see [Supported receivers](#supported-receivers). Details: **[FLASHING.md](FLASHING.md)**
 
 After the first flash, later updates do not need the cable: the **Receiver** tab of the dashboard
 has a **Firmware update** card that uploads a new `firmware.bin` over the Wi-Fi AP and reboots
@@ -335,7 +338,7 @@ The client reconnects automatically if the caster drops the connection.
 Firmware layout: `src/main.cpp` moves bytes, `src/gnss_detect.cpp` identifies the receiver at
 boot and dispatches to the right initializer, `src/gnss_settings.cpp` holds the NVS settings,
 `src/gnss_init.cpp` configures the K803, `src/gnss_init_ubx.cpp` configures a u-blox F9P or X20P,
-`src/gnss_init_um980.cpp` a Unicore UM980 or a UM982 in dual-antenna heading mode,
+`src/gnss_init_um980.cpp` a Unicore UM960, a UM980 or a UM982 in dual-antenna heading mode,
 `src/gnss_fix.cpp` parses GGA and drives the LED, `src/link_ble.cpp` implements the BLE transport,
 `src/link_wifi.cpp` the Wi-Fi AP / WebSocket, the settings API and the OTA firmware upload, and
 `src/ntrip_client.cpp` the on-board NTRIP client that fetches corrections from a caster over Wi-Fi
