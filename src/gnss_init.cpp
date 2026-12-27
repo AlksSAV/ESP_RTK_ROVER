@@ -238,8 +238,8 @@ GnssInitStatus gnssInitComNav(HardwareSerial &ser, const GnssSettings &cfg,
   if (!current) {
     // Called without the dispatcher's probe: scan the standard rates and use
     // the escape hatch before asking for the version on each.
-    static const uint32_t kBauds[] = {GNSS_BAUD, 38400, 9600, 230400,
-                                      57600, 19200, 4800};
+    static const uint32_t kBauds[] = {GNSS_BAUD, 115200, 38400, 9600, 230400,
+                                      57600,     19200,  4800};
     for (size_t i = 0; i < sizeof(kBauds) / sizeof(kBauds[0]) && !current; ++i) {
       ser.updateBaudRate(kBauds[i]);
       delay(50);

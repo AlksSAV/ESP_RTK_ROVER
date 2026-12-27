@@ -284,8 +284,9 @@ GnssInitStatus gnssInitUnicore(HardwareSerial &ser, const GnssSettings &cfg,
   } else {
     // 460800 / 921600 are valid Unicore rates (manual V2 EN R1.16 Table 4-3);
     // a UM982 left at 460800 answers nothing below it, so they are scanned too.
-    static const uint32_t kBauds[] = {targetBaud, 38400, 9600, 57600, 19200,
-                                      230400,     460800, 921600};
+    // 115200 is the factory default of a UM960 and has to be scanned as well.
+    static const uint32_t kBauds[] = {targetBaud, 115200, 38400, 9600, 57600,
+                                      19200,     230400, 460800, 921600};
     for (size_t i = 0; i < sizeof(kBauds) / sizeof(kBauds[0]) && !found; ++i) {
       ser.updateBaudRate(kBauds[i]);
       delay(50);

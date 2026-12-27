@@ -700,8 +700,8 @@ GnssInitStatus gnssInitUbx(HardwareSerial &ser, const GnssSettings &cfg,
     delay(50);
     while (ser.available()) ser.read();
   } else {
-    const uint32_t kRates[] = {targetBaud, 38400, 9600,  230400,
-                               57600,     19200, 4800};
+    const uint32_t kRates[] = {targetBaud, 115200, 38400, 9600,  230400,
+                               57600,     19200,  4800};
     for (uint8_t pass = 0; pass < 2 && !found; ++pass) {
       if (pass) delay(1200);  // let a receiver that is still booting come up
       for (size_t i = 0; i < sizeof(kRates) / sizeof(kRates[0]); ++i) {
