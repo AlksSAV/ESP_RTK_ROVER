@@ -28,6 +28,7 @@
 
 #include "web_dashboard.h"  // RTK_DASHBOARD[] PROGMEM - generated from web/rtk-monitor.html
 #include "battery.h"
+#include "gnss_init.h"
 #include "gnss_settings.h"
 #if USE_NTRIP
 #include "ntrip_client.h"
@@ -102,9 +103,25 @@ static void handleGetGnss() {
   json += "\"port\":\"" + jsonEscape(s.port) + "\",";
   json += "\"baselineCm\":" + String(s.baselineCm) + ",";
   json += "\"poleLenCm\":" + String(s.poleLenCm) + ",";
-  json += "\"rateHz\":" + String((unsigned)s.rateHz);
+  json += "\"rateHz\":" + String((unsigned)s.rateHz) + ",";
+  // What the boot-time autodetection actually found: the dashboard shows this
+  // instead of asking the user to pick a protocol.
+  const GnssInitStatus &st = gnssInitStatus();
+  json += "\"chip\":\"" + jsonEscape(st.model) + "\",";
+  json += "\"chipProto\":" + String((unsigned)st.proto) + ",";
+  json += "\"chipBaud\":" + String((unsigned long)st.baud) + ",";
+  json += "\"chipResult\":" + String((unsigned)st.result);
   json += "}";
   httpServer.send(200, "application/json", json);
+}
+
+// "Connect" in the dashboard: restart the board so the boot-time autodetection
+// runs again. The receiver is configured before the bridge comes up, so a
+// fresh probe is the only way to pick up a unit that was plugged in later.
+static void handleGnssReconnect() {
+  httpServer.send(200, "application/json", "{\"ok\":true}");
+  delay(200);
+  ESP.restart();
 }
 
 static void handlePostGnss() {
@@ -365,6 +382,7 @@ void linkWiFiBegin() {
 
   httpServer.on("/api/gnss", HTTP_GET, handleGetGnss);
   httpServer.on("/api/gnss", HTTP_POST, handlePostGnss);
+  httpServer.on("/api/gnss_reconnect", HTTP_POST, handleGnssReconnect);
   httpServer.on("/api/usb_nmea", HTTP_GET, handleGetUsbNmea);
   httpServer.on("/api/usb_nmea", HTTP_POST, handlePostUsbNmea);
   httpServer.on("/api/battery", HTTP_GET, handleGetBattery);

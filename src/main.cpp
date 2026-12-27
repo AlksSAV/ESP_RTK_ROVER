@@ -80,6 +80,10 @@ static void usbNmeaApply() { usbNmeaLoad(&usbNmeaEnabled); }
 // and in the periodic stats line, not scroll away with the boot log.
 static GnssInitStatus gnssStatus = {GNSS_INIT_SKIPPED, 0, 0};
 
+// The dashboard asks which chip was found; the answer is what boot-time
+// autodetection left in gnssStatus.
+const GnssInitStatus &gnssInitStatus() { return gnssStatus; }
+
 // ---------------------------------------------------------------------------
 // Status LED
 // ---------------------------------------------------------------------------

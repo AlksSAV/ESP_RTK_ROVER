@@ -28,7 +28,12 @@ struct GnssInitStatus {
   uint8_t noReply;   // commands that got no answer where one was expected
   uint8_t proto;     // GnssProto that answered (AUTO when none)
   uint32_t baud;     // UART baud the receiver was left at
+  char model[24];    // what answered: "UM960", "K803", "HPG 1.51"
 };
+
+// Status of the boot-time init, kept so the dashboard can name the chip that
+// was found instead of asking the user to pick a protocol.
+const GnssInitStatus &gnssInitStatus();
 
 // Probe the UART and configure whatever answers.
 GnssInitStatus gnssInit(HardwareSerial &ser);

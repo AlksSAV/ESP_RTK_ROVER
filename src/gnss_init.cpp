@@ -272,6 +272,8 @@ GnssInitStatus gnssInitComNav(HardwareSerial &ser, const GnssSettings &cfg,
     return st;
   }
 
+  strlcpy(st.model, "K803", sizeof(st.model));
+
   // Move the receiver to the configured baud when it answered at another rate.
   // The command switches the port immediately, so the ESP32 follows and
   // verifies the link; on silence it falls back to the rate that worked.

@@ -417,18 +417,11 @@
       <span style="font-weight:400;text-transform:none;letter-spacing:0">stored in NVS · applied at boot</span>
     </h2>
     <div class="form-row">
-      <label>Protocol
-        <select id="gnssProto">
-          <option value="0">Auto-detect</option>
-          <option value="1">ComNav (K803)</option>
-          <option value="2">u-blox (F9P / X20P)</option>
-          <option value="3">Unicore (UM980 / UM982)</option>
-        </select>
-      </label>
-      <label>UART baud<input type="number" id="gnssBaud" value="115200" min="1200" max="921600" step="1"></label>
+      <span>Chip <b id="gnssChip">–</b></span>
+      <button class="primary" id="btnReconnect">Connect</button>
     </div>
     <div class="form-row">
-      <label>Receiver port<input type="text" id="gnssPort" placeholder="auto (COM3 / COM1)"></label>
+      <label>UART baud<input type="number" id="gnssBaud" value="115200" min="1200" max="921600" step="1"></label>
       <label>Rate
         <select id="gnssRate">
           <option value="1">1 Hz</option>
@@ -1786,16 +1779,35 @@ async function loadGnssSettings() {
     const r = await fetch('/api/gnss');
     if (!r.ok) return;
     const s = await r.json();
-    $('gnssProto').value = String(s.proto);
     $('gnssBaud').value = s.baud;
-    $('gnssPort').value = s.port || '';
     $('gnssBaseline').value = s.baselineCm;
     $('gnssPoleLen').value = s.poleLenCm;
     S.poleLenCm = s.poleLenCm;
     if (s.rateHz) $('gnssRate').value = String(s.rateHz);
+    // What the boot-time autodetection found - the user does not pick a
+    // protocol, the firmware names the chip that answered.
+    $('gnssChip').textContent = s.chip
+      ? s.chip + (s.chipBaud ? ' @ ' + s.chipBaud : '')
+      : (s.chipResult === 2 ? 'no reply' : 'not detected');
     $('gnssStatus').textContent = 'Stored settings are applied at boot';
   } catch (e) {}
 }
+
+// Restart the rover so the boot-time autodetection runs again: the receiver is
+// configured before the bridge comes up, so a unit plugged in later is picked
+// up this way. The page comes back on its own once the rover is up.
+$('btnReconnect').addEventListener('click', async () => {
+  $('gnssStatus').textContent = 'Reconnecting — the rover restarts and autodetects the receiver…';
+  try { await fetch('/api/gnss_reconnect', { method: 'POST' }); } catch (e) {}
+  for (let i = 0; i < 30; i++) {
+    await new Promise(r => setTimeout(r, 1000));
+    try {
+      const r = await fetch('/api/gnss');
+      if (r.ok) { location.reload(); return; }
+    } catch (e) {}
+  }
+  $('gnssStatus').textContent = 'The rover did not come back — reconnect to ESP32-RTK';
+});
 
 // --------------------------------------------------------------------------
 // USB NMEA output - the USB-C port as a COM port for a PC or an Android phone
@@ -1831,9 +1843,7 @@ async function loadBattery() {
 
 $('btnSaveGnss').addEventListener('click', async () => {
   const body = new URLSearchParams({
-    proto: $('gnssProto').value,
     baud: $('gnssBaud').value,
-    port: $('gnssPort').value,
     baselineCm: $('gnssBaseline').value,
     poleLenCm: $('gnssPoleLen').value,
     rateHz: $('gnssRate').value,

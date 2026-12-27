@@ -320,6 +320,7 @@ GnssInitStatus gnssInitUnicore(HardwareSerial &ser, const GnssSettings &cfg,
     model[5] = '\0';
     isUm982 = strstr(resp, "UM982") != nullptr;
   }
+  strlcpy(st.model, model, sizeof(st.model));
   DBG("[GNSS] Unicore %s rover init on %s (%s)\n", model, port,
       isUm982 ? "dual-antenna heading" : "single antenna");
 

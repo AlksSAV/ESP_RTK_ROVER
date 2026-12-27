@@ -748,6 +748,8 @@ GnssInitStatus gnssInitUbx(HardwareSerial &ser, const GnssSettings &cfg,
   }
   DBG("[GNSS] receiver answered at %lu baud\n", (unsigned long)found);
   const PingResult ver = ubxPing(ser, GNSS_UBX_PROBE_MS, true);
+  strlcpy(st.model, ver.swVersion[0] ? ver.swVersion : "u-blox",
+          sizeof(st.model));
 
   // ---- 2. which configuration interface does this firmware expose? ----------
   const bool legacy = legacyCfgSupported(ser);
