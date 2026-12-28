@@ -130,65 +130,45 @@ Notes specific to the C6:
   iOS requires.
 - `ARDUINO_USB_CDC_ON_BOOT=1`: the console is the native USB port. It only enumerates once
   the host is attached, so the firmware waits up to 1.5 s at boot before logging.
-- The onboard user LED is **active-low**; the build sets `LED_ACTIVE_LOW=1`. The optional RGB
-  status LED (see [Status LED](#status-led)) is wired to D3/D4/D5.
+- The optional I2C OLED status display (see [Status display](#status-display)) is wired to
+  D4/D5 = GPIO22/23 (SDA/SCL).
 - **BLE and the GNSS antenna are two different radios.** The XIAO has an RF switch for its
   own antenna, which the firmware does not touch, so the board default applies. If BLE range
   disappoints inside a printed box, that switch and the box's position relative to the GNSS
   antenna's ground plane are the first things to look at.
 
-### Status LED
+### Status display
 
-The LED is the only thing readable from a distance, so it shows the receiver's own solution,
-not the link state. The firmware reads the fix quality out of the `GGA` sentences already
-passing through the bridge — it never parses or delays the stream — and a fix older than 4 s
-counts as no fix at all.
+An optional **128x64 monochrome OLED** on the XIAO I2C bus replaces the old LED indicators.
+It shows the receiver's own solution (read passively from `GGA`, never delaying the bridge),
+together with the link, boot init result, battery charge and NTRIP state.
 
-| Pattern | Meaning |
+| OLED pin | XIAO pad | GPIO | Note |
+|---|---|---|---|
+| **VCC** | **3V3** | - | 3.3 V only - the C6 pins are not 5 V tolerant |
+| **GND** | **GND** | - | Common ground |
+| **SDA** | **D4** | GPIO22 | I2C data |
+| **SCL** | **D5** | GPIO23 | I2C clock |
+
+The screen shows:
+
+| Row | Content |
 |---|---|
-| **Steady on**, green | RTK FIXED — `GGA` quality 4, the solution you can stake out with |
-| **Blinking**, green | RTK FLOAT — quality 5, corrections are arriving but not resolved |
-| **Steady on**, blue | A position, but not an RTK one — quality 1/2/3 (SINGLE, DGPS, PPS) |
-| **Blinking**, blue | Boot init: the receiver answered, but rejected some commands |
-| **Blinking**, red | No position — quality 0, or no `GGA` for 4 s |
-| **Steady on**, red | Boot init: nothing came back on the UART — wiring, power, or a dead unit |
+| Header | `ESP-RTK` on the left, connected transport on the right (`BLE`, `Wi-Fi`, `BLE+Wi-Fi` or `no link`) |
+| Fix | `RTK FIXED` / `RTK FLOAT` / `SINGLE` / `NO FIX` |
+| Init | receiver model found at boot, or `NO REPLY` / `WARN` / `skipped` |
+| Battery | pack voltage and charge estimate, with `LOW` / `CRIT` below the thresholds |
+| NTRIP | current NTRIP client state (`connected`, `connecting`, `disabled`, error) |
 
-The colour gives the category — green is RTK, blue is "working, but not RTK", red is
-"no solution" — and steady versus blinking gives the sub-state. The part has only its three
-primaries, with no second die to mix yellow from, so six states fill exactly those six cells.
-Blinking is `LED_BLINK_PERIOD_MS` (default 500 ms, half on) in `src/config.h`: a slow rhythm
-survives distance and daylight, where a fast flicker averages out to a dim glow. Red steady
-rather than red blinking is deliberate — an unlit pole reads as a broken build, and a cold
-start that blinks red for a few seconds is not an alarm.
+The fault states from boot init stay visible because the init result is kept for the whole
+run. The current fix state is also repeated in the `[STAT]` line on the USB console as
+`fix no fix` / `single` / `float` / `rtk fixed`.
 
-The two fault patterns are **latched**: they survive a later fix and a phone connecting,
-because a receiver that did not answer at boot is not repaired by a client showing up.
-The rest follow the live stream, and the current state is repeated in the `[STAT]` line on
-the USB console as `fix no fix` / `single` / `float` / `rtk fixed`.
-
-> The LED says nothing about whether a phone is connected. With the fix now on the LED, use
-> the `[STAT]` line or the dashboard for that. The on-board LED is single-colour and so
-> shows only *steady or blinking* — it cannot tell FIXED from FLOAT, or SINGLE from WARN.
-
-### RGB status LED
-
-The same steady-or-blinking rhythm runs on a three-colour LED with a **common anode**, so the
-colour carries the category and the rhythm the sub-state — readable from further away than the
-single on-board LED, which has no colour to give. `src/status_led.cpp` drives it with PWM
-(`LEDC`, 8-bit, 1 kHz); each channel is inverted, because a common-anode LED lights when its
-pin is pulled low.
-
-| Colour | GPIO | XIAO pad |
-|---|---|---|
-| Red | 21 | D3 |
-| Green | 22 | D4 |
-| Blue | 23 | D5 |
-| Common (anode) | — | **3V3** |
-
-Brightness is `LED_RGB_BRIGHTNESS` (0–255, default 96 ≈ one third) and the whole feature
-switches off with `USE_RGB_STATUS_LED 0` in `src/config.h`, in which case only the on-board
-LED reports the state, by rhythm alone. D4/D5 double as I2C SDA/SCL, which this firmware does
-not use.
+**Controller.** Modules sold as "SSD1106" are almost always either **SH1106** (1.3" 128x64) or
+**SSD1306** (0.96" 128x64). The firmware defaults to SH1106 via U8g2; set
+`#define DISPLAY_SSD1306 1` in `src/config.h` for an SSD1306 module. Most boards answer at I2C
+address `0x3C`, some at `0x3D` (`DISPLAY_I2C_ADDR`). The feature switches off with
+`USE_DISPLAY 0` in `src/config.h`.
 
 ---
 

@@ -139,7 +139,7 @@ void gnssFixFeed(const uint8_t *data, size_t len) {
 
 GnssFix gnssFixState() {
   // A receiver that stopped talking has no position, whatever the last GGA
-  // said. Without this the LED would keep showing a fix from a dead receiver.
+  // said. Without this the display would keep showing a fix from a dead receiver.
   if (!haveGga || (millis() - lastGgaMs) > GNSS_FIX_TIMEOUT_MS)
     return GNSS_FIX_NONE;
   return qualityToFix(lastQuality);

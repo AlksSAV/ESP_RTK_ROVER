@@ -41,6 +41,8 @@ The firmware:
   USB cable needed
 - **reports the battery pack voltage and charge estimate** тАФ a 1S LiPo through a 1:2 divider
   on the XIAO ADC, shown in the dashboard and the `[STAT]` line
+- **can show live status on a 128x64 I2C OLED** (SH1106 / SSD1306) — fix, link, receiver
+  init result, battery and NTRIP state
 - **can stream NMEA out of its own USB-C port** тАФ the port is a COM port on the PC
   (`COMx` / `/dev/ttyACM0`), so u-center, QGIS or an NTRIP client read the rover like any
   other receiver; toggle in the dashboard, applied at boot
@@ -339,7 +341,8 @@ Firmware layout: `src/main.cpp` moves bytes, `src/gnss_detect.cpp` identifies th
 boot and dispatches to the right initializer, `src/gnss_settings.cpp` holds the NVS settings,
 `src/gnss_init.cpp` configures the K803, `src/gnss_init_ubx.cpp` configures a u-blox F9P or X20P,
 `src/gnss_init_um980.cpp` a Unicore UM960, a UM980 or a UM982 in dual-antenna heading mode,
-`src/gnss_fix.cpp` parses GGA and drives the LED, `src/link_ble.cpp` implements the BLE transport,
+`src/gnss_fix.cpp` parses GGA and drives the status display, `src/display.cpp` renders it on the
+I2C OLED, `src/link_ble.cpp` implements the BLE transport,
 `src/link_wifi.cpp` the Wi-Fi AP / WebSocket, the settings API and the OTA firmware upload, and
 `src/ntrip_client.cpp` the on-board NTRIP client that fetches corrections from a caster over Wi-Fi
 STA. The partition table (`partitions_ota_4MB.csv`) has two application slots so OTA can write the

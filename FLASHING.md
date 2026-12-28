@@ -60,7 +60,7 @@ heading sequence; a UM960 / UM980 gets the plain rover sequence; the u-blox path
 vs `CFG-VALSET`) is picked the same way.
 
 For a **link test with no receiver wired at all** (`nmea_sim.cpp` reports a fixed position with
-GGA quality 4, so BLE, the Wi-Fi AP, a GIS app and the status LED — steady green — can all be
+GGA quality 4, so BLE, the Wi-Fi AP, a GIS app and the status display - RTK FIXED - can all be
 verified on a desk):
 
 ```powershell
@@ -103,7 +103,9 @@ applied on the next boot; the boot log prints what was detected.
 | `GNSS_UBX_DYNMODEL` | F9P dynamic model: 3 pedestrian (default), 0 portable, 2 stationary |
 | `USE_PPS` | `1` only together with a wire on `PIN_PPS`; a floating pin counts noise and the stats line then reports a fake pulse rate |
 | `USE_WIFI_AP` | `0` for BLE only |
-| `USE_NTRIP` | `1` for the on-board NTRIP client (default). Set `0` to disable it — the rover then only gets corrections from the phone |
+| `USE_NTRIP` | `1` for the on-board NTRIP client (default). Set `0` to disable it - the rover then only gets corrections from the phone |
+| `USE_DISPLAY` | `0` to disable the I2C OLED status display |
+| `DISPLAY_SSD1306` | `1` for an SSD1306 module; `0` (default) for SH1106 |
 | `BLE_TX_POWER_DBM` | More BLE range, at the cost of current |
 | `DEBUG_USB` | Set `0` to silence the console |
 

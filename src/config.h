@@ -344,8 +344,8 @@
 // ---------------------------------------------------------------------------
 // Replace the receiver with an internal generator: 1 Hz GGA/GSA/GST/RMC around
 // a fixed position with GGA quality 4 (RTK fixed). Lets the whole phone link -
-// BLE advertisement, GATT, notify, NMEA parsing in the GIS app, the status LED -
-// be verified with nothing wired to D6/D7. The GNSS UART and the receiver init
+// BLE advertisement, GATT, notify, NMEA parsing in the GIS app, the status
+// display - be verified with nothing wired to D6/D7. The GNSS UART and the receiver init
 // sequence are skipped entirely.
 //
 // Set from platformio.ini (env xiao_esp32c6_sim). NEVER ship this build: it
@@ -355,63 +355,49 @@
 #endif
 
 // ---------------------------------------------------------------------------
-// Debug / LED
+// Debug
 // ---------------------------------------------------------------------------
 #define DEBUG_USB 1  // stats + link state on the USB console (UART0)
 #define DEBUG_STATS_MS 5000
 
-// The LED reports the receiver's own solution, read passively from GGA. This
-// LED is single-colour, so it carries only the rhythm: steady on for rtk fixed,
-// single and no reply; blinking for float, an init fault and no fix. The colour
-// split is on the RGB LED below - see main.cpp for the full map.
-#define USE_STATUS_LED 1
-#ifndef LED_ACTIVE_LOW
-#define LED_ACTIVE_LOW 1  // XIAO ESP32-C6 built-in LED is active-low
-#endif
-
 // ---------------------------------------------------------------------------
-// Status LED - RGB (optional)
+// I2C OLED status display (optional)
 // ---------------------------------------------------------------------------
-// A three-colour LED with a common anode, the same part esp32-xbee drives:
-// the common pin goes to 3V3 and a channel lights up when its GPIO is pulled
-// low. Each channel is PWM (LEDC, 8-bit), so the pattern carries colour as well
-// as rhythm - on a pole that is readable from further away than the single
-// on-board LED, and "green steady" needs no counting of flashes.
+// 128x64 monochrome OLED on the XIAO I2C bus: SDA = D4 / GPIO22, SCL = D5 /
+// GPIO23. It replaces the status LED and shows the fix, link, receiver init
+// result, battery charge and NTRIP state.
 //
-// The default pins are the ones esp32-xbee uses and all three are free on the
-// XIAO ESP32-C6: D3/D4/D5 = GPIO21/22/23. Move them here if your board is wired
-// differently - the build flags in platformio.ini do not repeat them.
-//
-// With the receiver init and the GNSS UART on GPIO16/17 and PPS on GPIO2, these
-// are the only three adjacent free pins. D4/D5 double as I2C SDA/SCL, which this
-// firmware does not use.
-#ifndef USE_RGB_STATUS_LED
-#define USE_RGB_STATUS_LED 1
+// "SSD1106" is not a real controller name: 1.3" 128x64 modules are almost
+// always SH1106, 0.96" ones are SSD1306. The default is SH1106; set
+// DISPLAY_SSD1306 to 1 if your module uses an SSD1306. Power the module from
+// 3V3 (the C6 GPIOs are not 5 V tolerant) and check the I2C address - most
+// boards are 0x3C, some are 0x3D.
+#ifndef USE_DISPLAY
+#define USE_DISPLAY 1
 #endif
-#ifndef PIN_LED_R
-#define PIN_LED_R 21  // XIAO D3
+#ifndef DISPLAY_SSD1306
+#define DISPLAY_SSD1306 0
 #endif
-#ifndef PIN_LED_G
-#define PIN_LED_G 22  // XIAO D4
+#ifndef PIN_DISPLAY_SDA
+#define PIN_DISPLAY_SDA 22  // XIAO D4
 #endif
-#ifndef PIN_LED_B
-#define PIN_LED_B 23  // XIAO D5
+#ifndef PIN_DISPLAY_SCL
+#define PIN_DISPLAY_SCL 23  // XIAO D5
 #endif
-#ifndef LED_RGB_ACTIVE_LOW
-#define LED_RGB_ACTIVE_LOW 1  // common anode: low = lit
+#ifndef DISPLAY_I2C_ADDR
+#define DISPLAY_I2C_ADDR 0x3C
 #endif
-#ifndef LED_RGB_PWM_HZ
-#define LED_RGB_PWM_HZ 1000
+#ifndef DISPLAY_I2C_HZ
+#define DISPLAY_I2C_HZ 400000
 #endif
-// 0..255. Full duty on all three channels is uncomfortably bright on a dark
-// pole, so the default runs at roughly a third.
-#ifndef LED_RGB_BRIGHTNESS
-#define LED_RGB_BRIGHTNESS 96
+// Panel contrast, 0..255 (SH1106; ignored by SSD1306 with U8g2).
+#ifndef DISPLAY_CONTRAST
+#define DISPLAY_CONTRAST 255
 #endif
-// Blink period in ms, half on and half off. The LED is read from across a
-// field, where a fast flicker averages out to a dim glow; 500 ms survives that.
-#ifndef LED_BLINK_PERIOD_MS
-#define LED_BLINK_PERIOD_MS 500
+// How often to check for changes worth redrawing, in ms. The panel is only
+// refreshed when one of the displayed values actually changes.
+#ifndef DISPLAY_POLL_MS
+#define DISPLAY_POLL_MS 500
 #endif
 
 // How long a GGA stays believable. The receiver is configured for 1 Hz, so

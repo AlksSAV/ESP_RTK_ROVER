@@ -1,7 +1,7 @@
 #pragma once
 
 // Passive GGA reader - tells the caller what the receiver's own fix solution
-// currently is, for the status LED and the stats line.
+// currently is, for the status display and the stats line.
 //
 // Deliberately not a stream parser: the bridge stays byte-transparent, so this
 // only watches the bytes on their way to the phone and never delays, changes or

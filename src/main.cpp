@@ -17,7 +17,7 @@
 #include "gnss_fix.h"
 #include "gnss_init.h"
 #include "gnss_settings.h"
-#include "status_led.h"
+#include "display.h"
 #if USE_NTRIP
 #include "ntrip_client.h"
 #endif
@@ -76,130 +76,13 @@ static bool usbNmeaWrite(const uint8_t *data, size_t len) {
 // before the first line of the boot log.
 static void usbNmeaApply() { usbNmeaLoad(&usbNmeaEnabled); }
 
-// Kept for the whole run: an init fault has to stay visible in the LED pattern
+// Kept for the whole run: an init fault has to stay visible on the display
 // and in the periodic stats line, not scroll away with the boot log.
 static GnssInitStatus gnssStatus = {GNSS_INIT_SKIPPED, 0, 0};
 
 // The dashboard asks which chip was found; the answer is what boot-time
 // autodetection left in gnssStatus.
 const GnssInitStatus &gnssInitStatus() { return gnssStatus; }
-
-// ---------------------------------------------------------------------------
-// Status LED
-// ---------------------------------------------------------------------------
-// The LED reports the receiver's own solution, read passively from GGA (see
-// gnss_fix.cpp) - the LED sits on the pole, so "how good is the fix" is the
-// only question worth answering there. The part has only its three primaries
-// and only two rhythms are used, which is exactly six cells for six states:
-// colour gives the category, steady or blinking gives the sub-state.
-//   rtk fixed → green steady  (RTK working)
-//   float     → green blink   (RTK working, not resolved yet)
-//   single    → blue steady   (works, but not RTK)
-//   warn      → blue blink    (works, but init rejected some commands)
-//   no fix    → red blink     (searching - the normal cold-start state)
-//   no reply  → red steady    (receiver silent - wiring, power or a dead unit)
-// Red steady rather than red blinking is deliberate: an unlit pole would read
-// as a broken build, and a cold start that blinks red for a few seconds is not
-// an alarm.
-enum LedPattern : uint8_t {
-  LED_PATTERN_FIXED,
-  LED_PATTERN_FLOAT,
-  LED_PATTERN_SINGLE,
-  LED_PATTERN_NO_FIX,
-  LED_PATTERN_WARN,
-  LED_PATTERN_NO_REPLY,
-};
-
-#if USE_STATUS_LED
-static inline void ledSet(bool on) {
-#if defined(LED_BUILTIN)
-#if LED_ACTIVE_LOW
-  digitalWrite(LED_BUILTIN, on ? LOW : HIGH);
-#else
-  digitalWrite(LED_BUILTIN, on ? HIGH : LOW);
-#endif
-#else
-  (void)on;
-#endif
-}
-static void ledInit() {
-#if defined(LED_BUILTIN)
-  pinMode(LED_BUILTIN, OUTPUT);
-#endif
-  rgbLedInit();
-  ledSet(false);
-}
-
-// Colour for the same pattern: green is RTK, blue is "working, but not RTK",
-// red is "no solution". Each pair is told apart by the rhythm in ledTask().
-static RgbColor colorForPattern(LedPattern p) {
-  switch (p) {
-    case LED_PATTERN_FIXED:
-    case LED_PATTERN_FLOAT:
-      return RGB_GREEN;
-    case LED_PATTERN_SINGLE:
-    case LED_PATTERN_WARN:
-      return RGB_BLUE;
-    default:  // NO_FIX, NO_REPLY
-      return RGB_RED;
-  }
-}
-
-// An init fault is latched and survives both a later fix and a client
-// connecting: the receiver did not answer at boot, and a phone showing up does
-// not repair that. Everything else is recomputed from the live GGA stream.
-static bool faultLatched = false;
-static LedPattern faultPattern = LED_PATTERN_WARN;
-
-static void ledSetPattern(LedPattern p) {
-  faultLatched = true;
-  faultPattern = p;
-}
-
-static LedPattern patternForFix(GnssFix fix) {
-  switch (fix) {
-    case GNSS_FIX_FIXED:
-      return LED_PATTERN_FIXED;
-    case GNSS_FIX_FLOAT:
-      return LED_PATTERN_FLOAT;
-    case GNSS_FIX_SINGLE:
-      return LED_PATTERN_SINGLE;
-    default:
-      return LED_PATTERN_NO_FIX;
-  }
-}
-
-static void ledTask() {
-  const uint32_t t = millis();
-  const LedPattern p =
-      faultLatched ? faultPattern : patternForFix(gnssFixState());
-
-  // Steady: FIXED (the fix you can stake out with), SINGLE (a position, but
-  // not an RTK one) and NO_REPLY (nothing to wait for - go and look at the
-  // wiring). Everything else blinks: that state is still moving.
-  const bool steady = p == LED_PATTERN_FIXED || p == LED_PATTERN_SINGLE ||
-                      p == LED_PATTERN_NO_REPLY;
-  const bool on = steady ||
-                  (t % LED_BLINK_PERIOD_MS) < (LED_BLINK_PERIOD_MS / 2);
-
-  // loop() calls this on every pass, so write only when the output changes.
-  // Unconditional PWM writes would cost three LEDC calls tens of thousands of
-  // times a second, in the same loop that pumps the UART.
-  const RgbColor color = on ? colorForPattern(p) : RGB_OFF;
-  static bool lastOn = false;
-  static RgbColor lastColor = RGB_OFF;
-  if (on == lastOn && color == lastColor) return;
-  lastOn = on;
-  lastColor = color;
-
-  ledSet(on);
-  rgbLedShow(color);
-}
-#else
-static void ledInit() {}
-static void ledTask() {}
-static void ledSetPattern(LedPattern) {}
-#endif
 
 // ---------------------------------------------------------------------------
 // Uplink source: the GNSS UART, or the simulator when USE_NMEA_SIM is set
@@ -222,7 +105,7 @@ static bool pumpUplink() {
 
   // Nobody listening: drain the source anyway so it never overflows and
   // resumes mid-sentence when a client does connect. The bytes still go
-  // through the fix reader - the LED has to work on a rover nobody is
+  // through the fix reader - the display has to work on a rover nobody is
   // connected to.
   //
   // The USB NMEA output counts as a listener: a rover plugged into a PC with
@@ -377,8 +260,8 @@ static void printStats() {
                 (bytesToPhone - upPrev) / secs, (unsigned long)bytesToPhone,
                 (bytesToGnss - downPrev) / secs, (unsigned long)bytesToGnss);
 
-  // The fix is what the LED shows, so it belongs in the same line: when the LED
-  // and the app disagree, this says which one is reading the stream.
+  // The fix is what the display shows, so it belongs in the same line: when
+  // the display and the app disagree, this says which one is reading the stream.
   Serial.printf("  fix %s", gnssFixName(gnssFixState()));
 
   // Pack voltage and the charge estimate, coloured the same way the dashboard
@@ -415,7 +298,7 @@ static void printStats() {
 
 // ---------------------------------------------------------------------------
 void setup() {
-  ledInit();
+  displayBegin();
 
   // Before anything logs: the flag decides whether this port is a console or an
   // NMEA output, and the receiver init below is the first thing that writes to
@@ -458,13 +341,6 @@ void setup() {
   // The battery reading is independent of the receiver, so it is taken first -
   // by the time the first [STAT] line prints, the charge is already known.
   batteryBegin();
-
-  // Latch a failed init; a healthy receiver needs no latch - from here the LED
-  // follows the GGA stream, starting at "no fix" until the first sentence.
-  if (gnssStatus.result == GNSS_INIT_NO_REPLY)
-    ledSetPattern(LED_PATTERN_NO_REPLY);
-  else if (gnssStatus.result == GNSS_INIT_WARN)
-    ledSetPattern(LED_PATTERN_WARN);
 
   bridgeBegin();
 
@@ -523,7 +399,7 @@ void loop() {
 #endif
 
   batteryTick();
-  ledTask();
+  displayTask();
 #if DEBUG_USB
   // The port belongs to NMEA while usbNmeaEnabled: a [STAT] line in the middle
   // of a sentence stream is noise to the reader on the other end.
