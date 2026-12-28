@@ -702,5 +702,21 @@ check('usb nmea endpoint', html.includes("'/api/usb_nmea'"), true);
 check('usb nmea loader defined', typeof run('loadUsbNmea') === 'function', true);
 check('usb nmea loaded on rover wifi', html.includes('loadUsbNmea();'), true);
 
+// --- 23. Receiver protocol and port fields --------------------------------
+// The firmware accepts proto and port in POST /api/gnss, so the Receiver card
+// must expose both and round-trip them through GET /api/gnss.
+console.log('\n23. receiver protocol and port fields');
+const protoSelect = html.match(/<select id="gnssProto">([\s\S]*?)<\/select>/);
+check('gnssProto select exists', !!protoSelect, true);
+const protoValues = protoSelect
+  ? [...protoSelect[1].matchAll(/value="(\d+)"/g)].map(m => m[1]).join(',')
+  : '';
+check('offered protocols', protoValues, '0,1,2,3');
+check('gnssPort input exists', /<input[^>]*id="gnssPort"/.test(html), true);
+check('proto loaded from api', html.includes("$('gnssProto').value = String(s.proto)"), true);
+check('port loaded from api', html.includes("$('gnssPort').value = s.port || ''"), true);
+check('proto posted', html.includes("proto: $('gnssProto').value"), true);
+check('port posted', html.includes("port: $('gnssPort').value"), true);
+
 console.log(`\n${checks - failures}/${checks} checks passed`);
 process.exit(failures ? 1 : 0);

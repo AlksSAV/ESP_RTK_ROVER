@@ -421,6 +421,17 @@
       <button class="primary" id="btnReconnect">Connect</button>
     </div>
     <div class="form-row">
+      <label>Protocol
+        <select id="gnssProto">
+          <option value="0">Auto-detect</option>
+          <option value="1">ComNav</option>
+          <option value="2">u-blox</option>
+          <option value="3">Unicore</option>
+        </select>
+      </label>
+      <label>Receiver port<input type="text" id="gnssPort" value="" maxlength="7" placeholder="default"></label>
+    </div>
+    <div class="form-row">
       <label>UART baud<input type="number" id="gnssBaud" value="115200" min="1200" max="921600" step="1"></label>
       <label>Rate
         <select id="gnssRate">
@@ -1779,6 +1790,8 @@ async function loadGnssSettings() {
     const r = await fetch('/api/gnss');
     if (!r.ok) return;
     const s = await r.json();
+    $('gnssProto').value = String(s.proto);
+    $('gnssPort').value = s.port || '';
     $('gnssBaud').value = s.baud;
     $('gnssBaseline').value = s.baselineCm;
     $('gnssPoleLen').value = s.poleLenCm;
@@ -1843,6 +1856,8 @@ async function loadBattery() {
 
 $('btnSaveGnss').addEventListener('click', async () => {
   const body = new URLSearchParams({
+    proto: $('gnssProto').value,
+    port: $('gnssPort').value,
     baud: $('gnssBaud').value,
     baselineCm: $('gnssBaseline').value,
     poleLenCm: $('gnssPoleLen').value,
