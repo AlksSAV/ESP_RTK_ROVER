@@ -187,7 +187,11 @@
   .cell .v {
     font: 500 17px/1.35 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     font-variant-numeric: tabular-nums; margin-top: 2px;
+    /* Long enum words (INSUFFICIENT_OBS, IONOFREE FLOAT) must stay inside the
+       cell: shrink the font for them instead of overflowing the grid. */
+    min-width: 0; overflow-wrap: anywhere; word-break: break-word;
   }
+  .cell .v.long { font-size: 13px; letter-spacing: -.01em; }
   .cell .v u { text-decoration: none; font-size: 11px; color: var(--ink-faint); margin-left: 3px; }
   .v.ok { color: var(--ok); } .v.warn { color: var(--warn); } .v.bad { color: var(--bad); }
 
@@ -786,6 +790,28 @@ const BESTPOS_TYPE = {
   'PPP_AR':           ['PPP FIXED',     'var(--accent)'],
   'PPP_RTK':          ['PPP RTK',       'var(--accent)'],
   'INS':              ['INS',           'var(--warn)'],
+};
+
+// Sol stat is the engine's own health verdict. The raw values are long
+// (INSUFFICIENT_OBS, PSEORANGE_RANGE_DOMAIN) and do not fit the cell, so they
+// are mapped to short labels; the colour carries the meaning.
+const BESTPOS_STAT = {
+  'SOL_COMPUTED':          ['SOLVED',        'var(--ok)'],
+  'SOL_READY':             ['SOLVED',        'var(--ok)'],
+  'SOL_COMPUTED_SAFE':     ['SOLVED',        'var(--ok)'],
+  'INSUFFICIENT_OBS':      ['NO OBS',        'var(--warn)'],
+  'NO_CONVERGENCE':        ['NO CONV.',      'var(--warn)'],
+  'SINGULARITY':           ['SINGULAR',      'var(--bad)'],
+  'COVariance':            ['COVARIANCE',    'var(--warn)'],
+  'INVALID_RINEX_VERSION': ['BAD RINEX',     'var(--bad)'],
+  'COMPUTED_CLKE_INCONS':  ['CLK INCONS.',   'var(--bad)'],
+  'LINEAR_COMBINATION':    ['LINEAR COMB.',  'var(--bad)'],
+  'NOISE':                 ['NOISE',         'var(--warn)'],
+  'BAD_GEOID_DATA':        ['BAD GEOID',     'var(--bad)'],
+  'UTC_TIME_UNKNOWN':      ['NO UTC',        'var(--warn)'],
+  'AUSRTK_INVALID':        ['AUSRTK INV.',   'var(--bad)'],
+  'RAM_POOL_FULL':         ['RAM FULL',      'var(--bad)'],
+  'TEMP_ANOMALY_DETECTED': ['TEMP ANOMALY',  'var(--bad)'],
 };
 
 function parseBestpos(line) {
@@ -1435,7 +1461,15 @@ function render() {
     bpCard.hidden = false;
     const [solnLabel] = BESTPOS_TYPE[b.soln] || [b.soln, 'var(--ink-dim)'];
     set('bpSoln', solnLabel);
-    set('bpStat', b.stat || '–');
+    // Receiver status is a raw enum (SOL_COMPUTED, INSUFFICIENT_OBS, ...):
+    // shorten it and let long words use the compact size.
+    const statRaw = b.stat || '';
+    const stat = BESTPOS_STAT[statRaw];
+    const statEl = $('bpStat');
+    statEl.textContent = (stat && stat[0]) || statRaw || '–';
+    statEl.className = 'v'
+      + ((stat && stat[1]) ? ' ' + stat[1] : '')
+      + (statEl.textContent.length > 12 ? ' long' : '');
     if (bPos) {
       set('bpSdLat', (b.sdLat * 1000).toFixed(1) + ' mm');
       set('bpSdLon', (b.sdLon * 1000).toFixed(1) + ' mm');

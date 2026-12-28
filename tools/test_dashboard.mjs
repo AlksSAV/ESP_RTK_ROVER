@@ -547,6 +547,11 @@ const BESTNAVA_INT = '#BESTNAVA,98,GPS,FINE,2294,472313000,0,0,18,17'
 const BESTNAVA_NONE = '#BESTNAVA,99,GPS,FINE,2294,472314000,0,0,18,18'
   + ';COLD_START,NONE,0.00000000000,0.00000000000,0.0000,0.0000,WGS84,'
   + '0.0000,0.0000,0.0000,"0000",0.000,0.000,0,0,0,0,0,0,0,0*11223344';
+// What the receiver reports with an antenna attached but no fix yet: the long
+// status word that used to overflow the Sol stat cell.
+const BESTNAVA_NOOBS = '#BESTNAVA,100,GPS,FINE,2294,472315000,0,0,18,19'
+  + ';INSUFFICIENT_OBS,NONE,0.00000000000,0.00000000000,0.0000,0.0000,WGS84,'
+  + '0.0000,0.0000,0.0000,"0000",0.000,0.000,0,0,0,0,0,0,0,0*11223344';
 
 console.log('\n22. #BESTNAVA is parsed as the Unicore engine verdict');
 reset();
@@ -564,6 +569,7 @@ check('engine card visible', els.get('bestposCard').hidden, false);
 check('card pos type', text('bpSoln'), 'SINGLE');
 check('card σ lat', text('bpSdLat'), '1222.1 mm');
 check('card station id', text('bpStn'), '0');
+check('card sol stat', text('bpStat'), 'SOLVED');
 check('navpvt card hidden', els.get('navpvtCard').hidden, true);
 
 reset();
@@ -580,6 +586,14 @@ feed(BESTNAVA_NONE);
 run('render()');
 check('NONE clears', text('fixQuality'), 'NONE');
 check('NONE position cleared', text('lat'), '–');
+
+// --- 22b. the long Sol stat enum is shortened, not clipped ------------------
+console.log('\n22b. long Sol stat is shortened to fit the cell');
+reset();
+feed(BESTNAVA_NOOBS);
+run('render()');
+check('sol stat label', text('bpStat'), 'NO OBS');
+check('sol stat class', els.get('bpStat').className, 'v var(--warn)');
 
 // --- 23. an ASCII line split across chunks and a UBX frame in one stream -
 // The transport is byte-oriented: the split can land anywhere, and the same
