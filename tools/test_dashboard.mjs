@@ -763,6 +763,9 @@ check('result card visible', els.get('aimResultCard').hidden, false);
 check('azimuth north', text('aimAz'), '0.0 °');
 check('elevation', text('aimEl'), '+5.7 °');
 check('turn right 60', text('aimTurn'), 'right 60.0 °');
+// pitch -66.17, target elevation +5.7 -> the nose (ANT2) must come up 71.9.
+check('tilt up from pitch', text('aimTilt'), 'up 71.9 °');
+check('pitch ray on the side view', els.get('aimElevSvg').innerHTML.includes('aim-nose'), true);
 check('range flat ENU', text('aimRange'), '1.00 km flat ENU');
 check('delta height', text('aimDh'), '+100.00 m');
 check('flat note', text('aimNote'), v => v.includes('Flat ENU'));
@@ -797,6 +800,17 @@ aimSet(45.27060271333, 38.13065058833, 132.1831);
 run('S.dirty = true; render()');
 check('no heading -> no turn', text('aimTurn'), '–');
 check('heading note', text('aimNote'), v => v.includes('Heading invalid'));
+check('no heading -> no tilt', text('aimTilt'), '–');
+
+// THS alone has heading but no pitch: the turn is shown, the tilt is not.
+reset();
+feed(BESTPOS_INT);
+feed(nmea('GNTHS,300.0000,A'));
+aimSet(45.27060271333, 38.13065058833, 132.1831);
+run('S.dirty = true; render()');
+check('THS turn', text('aimTurn'), 'right 60.0 °');
+check('THS no tilt', text('aimTilt'), '–');
+check('THS pitch note', text('aimNote'), v => v.includes('No pitch'));
 
 // No target: the result card is hidden, not left showing stale numbers.
 els.get('aimLat').value = '';

@@ -629,6 +629,7 @@
           <div class="cell"><div class="k">Azimuth</div><div class="v" id="aimAz">–</div></div>
           <div class="cell"><div class="k">Elevation</div><div class="v" id="aimEl">–</div></div>
           <div class="cell"><div class="k">Turn</div><div class="v" id="aimTurn">–</div></div>
+          <div class="cell"><div class="k">Tilt</div><div class="v" id="aimTilt">–</div></div>
           <div class="cell"><div class="k">Range</div><div class="v" id="aimRange">–</div></div>
           <div class="cell"><div class="k">Slant</div><div class="v" id="aimSlant">–</div></div>
           <div class="cell"><div class="k">Δh</div><div class="v" id="aimDh">–</div></div>
@@ -672,7 +673,7 @@ const S = {
   poleLenCm: 0,
   // Live rover state for the Aim tab: position with ellipsoidal height and the
   // ANT1 -> ANT2 heading (null when there is no valid solution/attitude).
-  curPos: null, curHeading: null,
+  curPos: null, curHeading: null, curPitch: null,
   bytes: 0, sentences: 0, bad: 0,
   rateBytes: 0, rate: 0, lastFixMs: 0,
   lines: [], paused: false, dirty: true,
@@ -1363,21 +1364,36 @@ function aimCompassSvg(az, hdg) {
   return s + '</svg>';
 }
 
-// Side view: the elevation ray above or below the horizon.
-function aimElevSvg(el) {
-  const cx = 130, gy = 70, L = 55, r = 30;
+// Side view: the target ray above or below the horizon. When the receiver
+// reports pitch, the ANT1 -> ANT2 baseline is drawn too (warn colour) with the
+// arc of the tilt that is still missing - the vertical twin of the compass arc.
+function aimElevSvg(el, pitch) {
+  const cx = 130, gy = 70, L = 55, r = 30, r2 = 44;
   const rad = el * Math.PI / 180;
   const ex = cx + Math.cos(rad) * L, ey = gy - Math.sin(rad) * L;
   const ax = cx + Math.cos(rad) * r, ay = gy - Math.sin(rad) * r;
   const txt = (el >= 0 ? '+' : '') + el.toFixed(1) + '°';
-  return `<svg viewBox="0 0 260 140" role="img" aria-label="elevation ${txt}">`
+  let s = `<svg viewBox="0 0 260 140" role="img" aria-label="elevation ${txt}">`
     + `<line class="aim-horizon" x1="${cx - L - 20}" y1="${gy}" x2="${cx + L + 20}" y2="${gy}"/>`
     + `<line class="aim-horizon" x1="${cx}" y1="${gy - L - 5}" x2="${cx}" y2="${gy + L + 5}"/>`
     + `<line class="aim-ray" x1="${cx}" y1="${gy}" x2="${ex.toFixed(1)}" y2="${ey.toFixed(1)}"/>`
     + `<path class="aim-el-arc" d="M ${cx + r} ${gy} A ${r} ${r} 0 0 ${el >= 0 ? 0 : 1}`
-    + ` ${ax.toFixed(1)} ${ay.toFixed(1)}"/>`
-    + `<text class="aim-el-text" x="248" y="22" text-anchor="end">${txt}</text>`
-    + '</svg>';
+    + ` ${ax.toFixed(1)} ${ay.toFixed(1)}"/>`;
+
+  if (pitch !== null) {
+    const prad = pitch * Math.PI / 180;
+    const px = cx + Math.cos(prad) * L, py = gy - Math.sin(prad) * L;
+    s += `<line class="aim-nose" x1="${cx}" y1="${gy}" x2="${px.toFixed(1)}" y2="${py.toFixed(1)}"/>`;
+    const dt = el - pitch;
+    if (Math.abs(dt) > 0.5) {
+      // Angles grow counter-clockwise on screen, so a positive tilt is sweep 0.
+      const sx = cx + Math.cos(prad) * r2, sy = gy - Math.sin(prad) * r2;
+      const ex2 = cx + Math.cos(rad) * r2, ey2 = gy - Math.sin(rad) * r2;
+      s += `<path class="aim-el-arc" d="M ${sx.toFixed(1)} ${sy.toFixed(1)}`
+        + ` A ${r2} ${r2} 0 0 ${dt > 0 ? 0 : 1} ${ex2.toFixed(1)} ${ey2.toFixed(1)}"/>`;
+    }
+  }
+  return s + `<text class="aim-el-text" x="248" y="22" text-anchor="end">${txt}</text></svg>`;
 }
 
 // A field of the Aim card: decimal point or comma, nothing else.
@@ -1417,7 +1433,9 @@ function renderAim() {
 
   const az = sol.az, el = sol.el;
   const hdg = S.curHeading;
+  const pitch = S.curPitch;
   const d = hdg === null ? null : norm180(az - hdg);
+  const dt = pitch === null ? null : el - pitch;
   const rangeText = m => m < 1000 ? m.toFixed(1) + ' m' : (m / 1000).toFixed(2) + ' km';
 
   html('aimAz', az.toFixed(1) + '<u>°</u>');
@@ -1425,6 +1443,11 @@ function renderAim() {
   if (d === null) html('aimTurn', '–');
   else if (Math.abs(d) < 0.5) html('aimTurn', 'on target');
   else html('aimTurn', (d > 0 ? 'right ' : 'left ') + Math.abs(d).toFixed(1) + '<u>°</u>');
+  // The nose is ANT2: "up" raises it, "down" lowers it. Without pitch (THS
+  // only) there is nothing to compare the target elevation with.
+  if (dt === null) html('aimTilt', '–');
+  else if (Math.abs(dt) < 0.5) html('aimTilt', 'level');
+  else html('aimTilt', (dt > 0 ? 'up ' : 'down ') + Math.abs(dt).toFixed(1) + '<u>°</u>');
   html('aimRange', rangeText(sol.range) + '<u>' + sol.method + '</u>');
   html('aimSlant', rangeText(sol.slant));
   html('aimDh', (sol.dh >= 0 ? '+' : '') + sol.dh.toFixed(2) + '<u>m</u>');
@@ -1433,10 +1456,11 @@ function renderAim() {
     ? 'Flat ENU approximation — good under 20 km.'
     : 'Geodesic inverse (WGS84).';
   if (hdg === null) note += ' Heading invalid — azimuth and elevation only.';
+  else if (pitch === null) note += ' No pitch (THS only) — tilt not shown.';
   $('aimNote').textContent = note;
 
   $('aimCompass').innerHTML = aimCompassSvg(az, hdg);
-  $('aimElevSvg').innerHTML = aimElevSvg(el);
+  $('aimElevSvg').innerHTML = aimElevSvg(el, pitch);
 }
 
 // Collect the live GSV cycles into one satellite list. Different signals of
@@ -1862,7 +1886,14 @@ function render() {
     ? (hpr.qf && hpr.qf !== '0' && isFinite(hpr.heading))
     : (ths && ths.mode === 'A' && isFinite(ths.heading));
   S.curHeading = hdgValid ? norm360(hpr ? hpr.heading : ths.heading) : null;
-  $('tab-aim').hidden = !(hpr || ths);
+  // Pitch is the elevation of the same ANT1 -> ANT2 baseline; only HPR carries
+  // it, THS has heading alone.
+  S.curPitch = hdgValid && hpr && isFinite(hpr.pitch) ? hpr.pitch : null;
+  const aimTab = $('tab-aim');
+  aimTab.hidden = !(hpr || ths);
+  // The attitude aged out while the Aim tab was open: leave it for Live
+  // rather than showing a panel whose tab has just disappeared.
+  if (aimTab.hidden && !$('panel-aim').hidden) selectTab('live');
 
   // Pole base - the tilt-compensated ground point. Needs three things: a pole
   // length (set in the Receiver card), a valid position, and a valid attitude
@@ -1928,7 +1959,7 @@ function clearLiveState() {
   S.ths = null; S.thsMs = 0;
   S.hpr = null; S.hprMs = 0;
   S.gsv = {};
-  S.curPos = null; S.curHeading = null;
+  S.curPos = null; S.curHeading = null; S.curPitch = null;
   S.dirty = true;
 }
 
