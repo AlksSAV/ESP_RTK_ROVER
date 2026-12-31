@@ -26,6 +26,12 @@ struct GnssSettings {
   uint16_t baselineCm;  // UM982 antenna baseline, 0 = receiver measures it
   uint16_t poleLenCm;   // UM982 pole length for tilt compensation, 0 = off
   uint8_t rateHz;      // navigation / NMEA rate: one of 1, 2, 5, 10
+  // Aim target: one point saved from the dashboard's Aim tab. Stored as
+  // integers so the flash keeps the digits the user typed (1e-7 deg, mm).
+  bool aimValid;       // a target point has been saved
+  int32_t aimLatE7;    // target latitude, degrees * 1e7
+  int32_t aimLonE7;    // target longitude, degrees * 1e7
+  int32_t aimHaeMm;    // target ellipsoidal height, millimetres
 };
 
 // The rates every supported receiver can be asked for, ascending. A 1 Hz rover

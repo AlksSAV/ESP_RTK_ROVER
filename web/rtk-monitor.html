@@ -229,6 +229,28 @@
     margin-right: 5px; vertical-align: -1px;
   }
 
+  /* ---- aim ---- */
+  .aim-wrap { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+  .aim-compass { flex: 1 1 240px; max-width: 320px; min-width: 220px; }
+  .aim-compass svg { display: block; width: 100%; height: auto; }
+  .aim-ring { fill: none; stroke: var(--line); stroke-width: 1; }
+  .aim-axis { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 4; }
+  .aim-cardinal {
+    fill: var(--ink-dim); text-anchor: middle; dominant-baseline: central;
+    font: 650 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .aim-target { stroke: var(--accent); stroke-width: 3; fill: none; stroke-linecap: round; }
+  .aim-nose { stroke: var(--warn); stroke-width: 3; fill: none; stroke-linecap: round; }
+  .aim-arc { stroke: var(--ok); stroke-width: 3; fill: none; }
+  .aim-side { flex: 1 1 260px; min-width: 220px; }
+  .aim-elev { margin-top: 10px; max-width: 260px; }
+  .aim-elev svg { display: block; width: 100%; height: auto; }
+  .aim-elev .aim-horizon { stroke: var(--line); stroke-width: 1; }
+  .aim-elev .aim-ray { stroke: var(--accent); stroke-width: 2; fill: none; }
+  .aim-elev .aim-el-arc { stroke: var(--ok); stroke-width: 2; fill: none; }
+  .aim-elev .aim-el-text { fill: var(--ink-dim); font: 12px ui-monospace, Menlo, Consolas, monospace; }
+  .aim-note { font-size: 12px; color: var(--ink-dim); margin-top: 8px; }
+
   /* ---- log ---- */
   pre#log {
     margin: 0; height: 260px; overflow: auto;
@@ -286,6 +308,7 @@
     <button role="tab" id="tab-live" aria-controls="panel-live" aria-selected="true">Live</button>
     <button role="tab" id="tab-receiver" aria-controls="panel-receiver" aria-selected="false" tabindex="-1">Receiver</button>
     <button role="tab" id="tab-ntrip" aria-controls="panel-ntrip" aria-selected="false" tabindex="-1">NTRIP</button>
+    <button role="tab" id="tab-aim" aria-controls="panel-aim" aria-selected="false" tabindex="-1" hidden>Aim</button>
   </div>
 
   <section class="panel" id="panel-live" role="tabpanel" aria-labelledby="tab-live" tabindex="0">
@@ -568,6 +591,56 @@
 
   </section>
 
+  <section class="panel" id="panel-aim" role="tabpanel" aria-labelledby="tab-aim" tabindex="0" hidden>
+
+  <div class="note" id="aimOffline" hidden>
+    The target point lives in the rover's own flash and is served by the rover
+    itself. Connect to the Wi-Fi AP <b>ESP32-RTK</b> (password
+    <code>12345678</code>) and open <code>http://192.168.4.1/</code> to save or
+    edit it.
+  </div>
+
+  <div class="card" id="aimCard" hidden>
+    <h2>Target point <span class="spacer"></span>
+      <span style="font-weight:400;text-transform:none;letter-spacing:0">stored in NVS</span>
+    </h2>
+    <div class="form-row">
+      <label>Latitude (°)<input type="text" id="aimLat" placeholder="55.1234567" autocomplete="off"></label>
+      <label>Longitude (°)<input type="text" id="aimLon" placeholder="37.6543210" autocomplete="off"></label>
+      <label>Height HAE (m)<input type="text" id="aimHae" placeholder="152.400" autocomplete="off"></label>
+    </div>
+    <div class="form-row">
+      <button class="primary" id="btnAimSave">Save</button>
+      <button id="btnAimUsePos">Use my position</button>
+      <button id="btnAimSavePos">Save my position</button>
+      <button id="btnAimClear">Clear</button>
+    </div>
+    <div class="form-status" id="aimStatus">–</div>
+  </div>
+
+  <div class="card" id="aimResultCard" hidden>
+    <h2>Aim <span class="spacer"></span>
+      <span style="font-weight:400;text-transform:none;letter-spacing:0">ANT1 → ANT2 heading</span>
+    </h2>
+    <div class="aim-wrap">
+      <div class="aim-compass" id="aimCompass"></div>
+      <div class="aim-side">
+        <div class="grid">
+          <div class="cell"><div class="k">Azimuth</div><div class="v" id="aimAz">–</div></div>
+          <div class="cell"><div class="k">Elevation</div><div class="v" id="aimEl">–</div></div>
+          <div class="cell"><div class="k">Turn</div><div class="v" id="aimTurn">–</div></div>
+          <div class="cell"><div class="k">Range</div><div class="v" id="aimRange">–</div></div>
+          <div class="cell"><div class="k">Slant</div><div class="v" id="aimSlant">–</div></div>
+          <div class="cell"><div class="k">Δh</div><div class="v" id="aimDh">–</div></div>
+        </div>
+        <div class="aim-elev" id="aimElevSvg"></div>
+        <div class="aim-note" id="aimNote">–</div>
+      </div>
+    </div>
+  </div>
+
+  </section>
+
   <div class="foot">
     <b id="statBytes">0</b> B &nbsp;·&nbsp;
     <b id="statSent">0</b> sentences &nbsp;·&nbsp;
@@ -597,6 +670,9 @@ const S = {
   ths: null, thsMs: 0, hpr: null, hprMs: 0,
   gsv: {},
   poleLenCm: 0,
+  // Live rover state for the Aim tab: position with ellipsoidal height and the
+  // ANT1 -> ANT2 heading (null when there is no valid solution/attitude).
+  curPos: null, curHeading: null,
   bytes: 0, sentences: 0, bad: 0,
   rateBytes: 0, rate: 0, lastFixMs: 0,
   lines: [], paused: false, dirty: true,
@@ -1147,6 +1223,222 @@ function tiltPoint(latDeg, lonDeg, altM, hpr, poleLenCm) {
   };
 }
 
+// --------------------------------------------------------------------------
+// Aim - bearing, elevation and range from the rover to a target point.
+//
+// The target is entered as latitude, longitude and ellipsoidal height (HAE),
+// the same height the rover's own position carries. Up to 20 km the local ENU
+// plane of tiltPoint() is accurate to a fraction of a degree and is what the
+// dashboard already uses; beyond that the Earth's curvature starts to bend the
+// azimuth, so the inverse geodetic problem (Vincenty, WGS84) takes over. The
+// method actually used is shown next to the range.
+// --------------------------------------------------------------------------
+const AIM_FLAT_MAX_M = 20000;
+
+// Heading and bearing are reported in 0..360, the turn in (-180, 180].
+function norm360(deg) {
+  deg %= 360;
+  return deg < 0 ? deg + 360 : deg;
+}
+function norm180(deg) {
+  deg = norm360(deg);
+  return deg > 180 ? deg - 360 : deg;
+}
+
+// Inverse geodetic problem on WGS84 (Vincenty 1975). Returns the initial
+// azimuth (0..360, clockwise from north) and the surface distance in metres,
+// or null when the iteration does not converge (near-antipodal points).
+function vincentyInverse(lat1, lon1, lat2, lon2) {
+  const a = 6378137, f = 1 / 298.257223563, b = a * (1 - f);
+  const p1 = lat1 * Math.PI / 180, p2 = lat2 * Math.PI / 180;
+  const L = (lon2 - lon1) * Math.PI / 180;
+  const U1 = Math.atan((1 - f) * Math.tan(p1));
+  const U2 = Math.atan((1 - f) * Math.tan(p2));
+  const sinU1 = Math.sin(U1), cosU1 = Math.cos(U1);
+  const sinU2 = Math.sin(U2), cosU2 = Math.cos(U2);
+
+  let lam = L, lamPrev, sinSig = 0, cosSig = 0, sig = 0;
+  let sinAl = 0, cos2Al = 0, cos2SigM = 0, sinLam = 0, cosLam = 0;
+  let iter = 0;
+  do {
+    sinLam = Math.sin(lam);
+    cosLam = Math.cos(lam);
+    sinSig = Math.hypot(cosU2 * sinLam, cosU1 * sinU2 - sinU1 * cosU2 * cosLam);
+    if (sinSig === 0) return null;  // the two points coincide
+    cosSig = sinU1 * sinU2 + cosU1 * cosU2 * cosLam;
+    sig = Math.atan2(sinSig, cosSig);
+    sinAl = cosU1 * cosU2 * sinLam / sinSig;
+    cos2Al = 1 - sinAl * sinAl;
+    cos2SigM = cos2Al === 0 ? 0 : cosSig - 2 * sinU1 * sinU2 / cos2Al;
+    const C = f / 16 * cos2Al * (4 + f * (4 - 3 * cos2Al));
+    lamPrev = lam;
+    lam = L + (1 - C) * f * sinAl
+      * (sig + C * sinSig * (cos2SigM + C * cosSig * (-1 + 2 * cos2SigM * cos2SigM)));
+  } while (Math.abs(lam - lamPrev) > 1e-12 && ++iter < 200);
+  if (iter >= 200) return null;
+
+  const u2 = cos2Al * (a * a - b * b) / (b * b);
+  const A = 1 + u2 / 16384 * (4096 + u2 * (-768 + u2 * (320 - 175 * u2)));
+  const B = u2 / 1024 * (256 + u2 * (-128 + u2 * (74 - 47 * u2)));
+  const dSig = B * sinSig * (cos2SigM + B / 4 * (cosSig * (-1 + 2 * cos2SigM * cos2SigM)
+    - B / 6 * cos2SigM * (-3 + 4 * sinSig * sinSig) * (-3 + 4 * cos2SigM * cos2SigM)));
+  return {
+    az: norm360(Math.atan2(cosU2 * sinLam, cosU1 * sinU2 - sinU1 * cosU2 * cosLam)
+      * 180 / Math.PI),
+    s: b * A * (sig - dSig),
+  };
+}
+
+// Bearing, elevation and range from the rover to the target. Returns null when
+// the geodetic solver cannot converge.
+function aimSolution(rover, target) {
+  const dLat = (target.lat - rover.lat) * Math.PI / 180;
+  const dLon = (target.lon - rover.lon) * Math.PI / 180;
+  const R = 6378137;
+  const dNorth = dLat * R;
+  const dEast = dLon * R * Math.cos((rover.lat + target.lat) / 2 * Math.PI / 180);
+  const flat = Math.hypot(dNorth, dEast);
+
+  let az, range, method;
+  if (flat <= AIM_FLAT_MAX_M) {
+    az = norm360(Math.atan2(dEast, dNorth) * 180 / Math.PI);
+    range = flat;
+    method = 'flat ENU';
+  } else {
+    const v = vincentyInverse(rover.lat, rover.lon, target.lat, target.lon);
+    if (!v) return null;
+    az = v.az;
+    range = v.s;
+    method = 'geodesic';
+  }
+  const dh = target.hae - rover.hae;
+  return {
+    az, range, method, dh,
+    el: Math.atan2(dh, range) * 180 / Math.PI,
+    slant: Math.hypot(range, dh),
+  };
+}
+
+// Compass: north up, the target arrow at the azimuth and - when the heading is
+// valid - the ANT1 -> ANT2 nose with the arc of the turn between them.
+function aimCompassSvg(az, hdg) {
+  const cx = 100, cy = 100, R = 78;
+  const pt = (a, r) => {
+    const rad = a * Math.PI / 180;
+    return [cx + r * Math.sin(rad), cy - r * Math.cos(rad)];
+  };
+  const f = v => v.toFixed(1);
+  let s = `<svg viewBox="0 0 200 200" role="img" aria-label="bearing ${f(az)} degrees">`;
+  s += `<circle class="aim-ring" cx="${cx}" cy="${cy}" r="${R}"/>`;
+  s += `<line class="aim-axis" x1="${cx - R}" y1="${cy}" x2="${cx + R}" y2="${cy}"/>`;
+  s += `<line class="aim-axis" x1="${cx}" y1="${cy - R}" x2="${cx}" y2="${cy + R}"/>`;
+  for (const [a, t] of [[0, 'N'], [90, 'E'], [180, 'S'], [270, 'W']]) {
+    const [x, y] = pt(a, R - 16);
+    s += `<text class="aim-cardinal" x="${f(x)}" y="${f(y)}">${t}</text>`;
+  }
+
+  const rad = az * Math.PI / 180;
+  const ux = Math.sin(rad), uy = -Math.cos(rad);  // toward the target
+  const px = -uy, py = ux;                        // perpendicular
+  const baseX = cx + (R - 22) * ux, baseY = cy + (R - 22) * uy;
+  const tipX = cx + (R - 4) * ux, tipY = cy + (R - 4) * uy;
+  s += `<line class="aim-target" x1="${cx}" y1="${cy}" x2="${f(baseX)}" y2="${f(baseY)}"/>`;
+  s += `<polygon points="${f(tipX)},${f(tipY)} ${f(baseX + 7 * px)},${f(baseY + 7 * py)}`
+    + ` ${f(baseX - 7 * px)},${f(baseY - 7 * py)}" fill="var(--accent)"/>`;
+
+  if (hdg !== null) {
+    const [nx, ny] = pt(hdg, R - 16);
+    const [rx, ry] = pt(hdg, R);
+    s += `<line class="aim-nose" x1="${cx}" y1="${cy}" x2="${f(nx)}" y2="${f(ny)}"/>`;
+    s += `<circle cx="${f(rx)}" cy="${f(ry)}" r="4" fill="var(--warn)"/>`;
+    const d = norm180(az - hdg);
+    if (Math.abs(d) > 0.5) {
+      const r = R * 0.55;
+      const [sx, sy] = pt(hdg, r);
+      const [ex, ey] = pt(az, r);
+      s += `<path class="aim-arc" d="M ${f(sx)} ${f(sy)} A ${f(r)} ${f(r)} 0 0`
+        + ` ${d > 0 ? 1 : 0} ${f(ex)} ${f(ey)}"/>`;
+    }
+  }
+  return s + '</svg>';
+}
+
+// Side view: the elevation ray above or below the horizon.
+function aimElevSvg(el) {
+  const cx = 130, gy = 70, L = 55, r = 30;
+  const rad = el * Math.PI / 180;
+  const ex = cx + Math.cos(rad) * L, ey = gy - Math.sin(rad) * L;
+  const ax = cx + Math.cos(rad) * r, ay = gy - Math.sin(rad) * r;
+  const txt = (el >= 0 ? '+' : '') + el.toFixed(1) + '°';
+  return `<svg viewBox="0 0 260 140" role="img" aria-label="elevation ${txt}">`
+    + `<line class="aim-horizon" x1="${cx - L - 20}" y1="${gy}" x2="${cx + L + 20}" y2="${gy}"/>`
+    + `<line class="aim-horizon" x1="${cx}" y1="${gy - L - 5}" x2="${cx}" y2="${gy + L + 5}"/>`
+    + `<line class="aim-ray" x1="${cx}" y1="${gy}" x2="${ex.toFixed(1)}" y2="${ey.toFixed(1)}"/>`
+    + `<path class="aim-el-arc" d="M ${cx + r} ${gy} A ${r} ${r} 0 0 ${el >= 0 ? 0 : 1}`
+    + ` ${ax.toFixed(1)} ${ay.toFixed(1)}"/>`
+    + `<text class="aim-el-text" x="248" y="22" text-anchor="end">${txt}</text>`
+    + '</svg>';
+}
+
+// A field of the Aim card: decimal point or comma, nothing else.
+function parseAimNumber(v) {
+  const s = String(v).trim().replace(',', '.');
+  if (!s) return NaN;
+  const x = Number(s);
+  return isFinite(x) ? x : NaN;
+}
+
+function readAimFields() {
+  const lat = parseAimNumber($('aimLat').value);
+  const lon = parseAimNumber($('aimLon').value);
+  const hae = parseAimNumber($('aimHae').value);
+  if (!isFinite(lat) || !isFinite(lon) || !isFinite(hae)) return null;
+  if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+  return { lat, lon, hae };
+}
+
+function fillAimFields(p) {
+  $('aimLat').value = p.lat.toFixed(7);
+  $('aimLon').value = p.lon.toFixed(7);
+  $('aimHae').value = p.hae.toFixed(3);
+}
+
+function renderAim() {
+  const target = readAimFields();
+  const rover = S.curPos;
+  const sol = target && rover ? aimSolution(rover, target) : null;
+  const card = $('aimResultCard');
+  if (!sol) {
+    card.hidden = true;
+    $('aimCompass').innerHTML = '';
+    return;
+  }
+  card.hidden = false;
+
+  const az = sol.az, el = sol.el;
+  const hdg = S.curHeading;
+  const d = hdg === null ? null : norm180(az - hdg);
+  const rangeText = m => m < 1000 ? m.toFixed(1) + ' m' : (m / 1000).toFixed(2) + ' km';
+
+  html('aimAz', az.toFixed(1) + '<u>°</u>');
+  html('aimEl', (el >= 0 ? '+' : '') + el.toFixed(1) + '<u>°</u>');
+  if (d === null) html('aimTurn', '–');
+  else if (Math.abs(d) < 0.5) html('aimTurn', 'on target');
+  else html('aimTurn', (d > 0 ? 'right ' : 'left ') + Math.abs(d).toFixed(1) + '<u>°</u>');
+  html('aimRange', rangeText(sol.range) + '<u>' + sol.method + '</u>');
+  html('aimSlant', rangeText(sol.slant));
+  html('aimDh', (sol.dh >= 0 ? '+' : '') + sol.dh.toFixed(2) + '<u>m</u>');
+
+  let note = sol.method === 'flat ENU'
+    ? 'Flat ENU approximation — good under 20 km.'
+    : 'Geodesic inverse (WGS84).';
+  if (hdg === null) note += ' Heading invalid — azimuth and elevation only.';
+  $('aimNote').textContent = note;
+
+  $('aimCompass').innerHTML = aimCompassSvg(az, hdg);
+  $('aimElevSvg').innerHTML = aimElevSvg(el);
+}
+
 // Collect the live GSV cycles into one satellite list. Different signals of
 // the same satellite are merged by the highest C/N0; a cycle whose sentences
 // stopped arriving is not part of the sky any more. `live` tells the card
@@ -1305,6 +1597,16 @@ function render() {
   const pos = b ? (bPos ? { lat: b.lat, lon: b.lon, alt: b.hgt } : null)
             : pvt ? (pvtPos ? { lat: pvt.lat, lon: pvt.lon, alt: pvt.hMSL } : null)
             : (gPos ? { lat: g.lat, lon: g.lon, alt: g.alt } : null);
+
+  // The same position with the ellipsoidal height the Aim tab works in: the
+  // target is entered as HAE, so both ends of the bearing must be HAE too.
+  S.curPos = bPos && isFinite(b.hgt + b.und)
+    ? { lat: b.lat, lon: b.lon, hae: b.hgt + b.und }
+    : pvtPos && isFinite(pvt.height)
+      ? { lat: pvt.lat, lon: pvt.lon, hae: pvt.height }
+      : gPos && isFinite(g.alt + g.geoid)
+        ? { lat: g.lat, lon: g.lon, hae: g.alt + g.geoid }
+        : null;
 
   // BESTPOSA drives the fix banner when present (Pos type + σ from engine).
   // GGA is the fallback when BESTPOSA is not enabled.
@@ -1553,6 +1855,15 @@ function render() {
     $('attitudeCard').hidden = true;
   }
 
+  // The heading the Aim tab measures the turn from is the heading engine's own
+  // verdict: qf 0 / THS mode V is no heading at all. The tab only exists on a
+  // dual-antenna receiver, like the attitude card.
+  const hdgValid = hpr
+    ? (hpr.qf && hpr.qf !== '0' && isFinite(hpr.heading))
+    : (ths && ths.mode === 'A' && isFinite(ths.heading));
+  S.curHeading = hdgValid ? norm360(hpr ? hpr.heading : ths.heading) : null;
+  $('tab-aim').hidden = !(hpr || ths);
+
   // Pole base - the tilt-compensated ground point. Needs three things: a pole
   // length (set in the Receiver card), a valid position, and a valid attitude
   // from a dual-antenna UM982 ($GNHPR). Roll is not needed - see tiltPoint().
@@ -1574,6 +1885,8 @@ function render() {
   } else {
     $('poleCard').hidden = true;
   }
+
+  renderAim();
 
   if (!S.paused) {
     const el = $('log');
@@ -1615,6 +1928,7 @@ function clearLiveState() {
   S.ths = null; S.thsMs = 0;
   S.hpr = null; S.hprMs = 0;
   S.gsv = {};
+  S.curPos = null; S.curHeading = null;
   S.dirty = true;
 }
 
@@ -1831,6 +2145,14 @@ async function loadGnssSettings() {
     $('gnssPoleLen').value = s.poleLenCm;
     S.poleLenCm = s.poleLenCm;
     if (s.rateHz) $('gnssRate').value = String(s.rateHz);
+    // The Aim target lives in the same NVS record: fill the fields from the
+    // flash, so the point saved earlier is still there after a reboot.
+    if (s.aimValid && isFinite(s.aimLat) && isFinite(s.aimLon) && isFinite(s.aimHae)) {
+      $('aimLat').value = s.aimLat.toFixed(7);
+      $('aimLon').value = s.aimLon.toFixed(7);
+      $('aimHae').value = s.aimHae.toFixed(3);
+      S.dirty = true;
+    }
     // What the boot-time autodetection found - the user does not pick a
     // protocol, the firmware names the chip that answered.
     $('gnssChip').textContent = s.chip
@@ -1917,6 +2239,72 @@ $('btnSaveGnss').addEventListener('click', async () => {
 });
 
 // --------------------------------------------------------------------------
+// Aim target - one point in the rover's flash. Save writes the fields to NVS,
+// Save my position writes the live position there, Use my position only fills
+// the fields, Clear empties both the fields and the stored point.
+// --------------------------------------------------------------------------
+async function postAimTarget(body) {
+  const r = await fetch('/api/gnss', { method: 'POST', body });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+}
+
+$('btnAimSave').addEventListener('click', async () => {
+  const t = readAimFields();
+  if (!t) { $('aimStatus').textContent = 'Enter latitude, longitude and HAE first'; return; }
+  try {
+    await postAimTarget(new URLSearchParams({
+      aimLat: t.lat.toFixed(7),
+      aimLon: t.lon.toFixed(7),
+      aimHae: t.hae.toFixed(3),
+    }));
+    $('aimStatus').textContent = 'Saved to the rover flash';
+  } catch (e) {
+    $('aimStatus').textContent = 'Save failed';
+  }
+  S.dirty = true;
+});
+
+$('btnAimUsePos').addEventListener('click', () => {
+  if (!S.curPos) { $('aimStatus').textContent = 'No valid position yet'; return; }
+  fillAimFields(S.curPos);
+  $('aimStatus').textContent = 'Filled from the live position (not saved)';
+  S.dirty = true;
+});
+
+$('btnAimSavePos').addEventListener('click', async () => {
+  if (!S.curPos) { $('aimStatus').textContent = 'No valid position yet'; return; }
+  fillAimFields(S.curPos);
+  try {
+    await postAimTarget(new URLSearchParams({
+      aimLat: S.curPos.lat.toFixed(7),
+      aimLon: S.curPos.lon.toFixed(7),
+      aimHae: S.curPos.hae.toFixed(3),
+    }));
+    $('aimStatus').textContent = 'Saved the live position to the rover flash';
+  } catch (e) {
+    $('aimStatus').textContent = 'Save failed';
+  }
+  S.dirty = true;
+});
+
+$('btnAimClear').addEventListener('click', async () => {
+  $('aimLat').value = '';
+  $('aimLon').value = '';
+  $('aimHae').value = '';
+  try {
+    await postAimTarget(new URLSearchParams({ aimClear: '1' }));
+    $('aimStatus').textContent = 'Target cleared';
+  } catch (e) {
+    $('aimStatus').textContent = 'Clear failed';
+  }
+  S.dirty = true;
+});
+
+for (const id of ['aimLat', 'aimLon', 'aimHae']) {
+  $(id).addEventListener('input', () => { S.dirty = true; });
+}
+
+// --------------------------------------------------------------------------
 // Firmware update - POSTs a PlatformIO firmware.bin to the rover's own HTTP
 // server. The rover writes it into the inactive OTA slot and reboots into it
 // on success; a failed upload leaves the running firmware alone. The card is
@@ -1966,10 +2354,13 @@ $('btnOta').addEventListener('click', () => {
 // long scroll. The choice lives in the URL hash, so a reload - or a phone that
 // killed the page in the background - comes back to the same tab.
 // --------------------------------------------------------------------------
-const TABS = ['live', 'receiver', 'ntrip'];
+const TABS = ['live', 'receiver', 'ntrip', 'aim'];
 
 function selectTab(name) {
   if (TABS.indexOf(name) < 0) name = 'live';
+  // The Aim tab only exists on a dual-antenna receiver (THS/HPR): a bookmark
+  // to #aim on any other unit lands on Live instead of an empty panel.
+  if ($('tab-' + name).hidden) name = 'live';
   for (const t of TABS) {
     const on = t === name;
     const btn = $('tab-' + t);
@@ -2013,6 +2404,7 @@ if (onRoverWifi) {
   $('ntripCard').hidden = false;
   $('receiverCard').hidden = false;
   $('otaCard').hidden = false;
+  $('aimCard').hidden = false;
   loadNtripSettings();
   loadGnssSettings();
   loadUsbNmea();
@@ -2024,6 +2416,7 @@ if (onRoverWifi) {
   // the two tabs explain where the settings are instead of showing empty forms.
   $('receiverOffline').hidden = false;
   $('ntripOffline').hidden = false;
+  $('aimOffline').hidden = false;
   if (!navigator.bluetooth) {
     $('unsupported').hidden = false;
     $('btnConnect').disabled = true;

@@ -96,6 +96,10 @@ void gnssLoadSettings(GnssSettings *out) {
   out->baselineCm = prefs.getUShort("base", GNSS_UM982_BASELINE_CM);
   out->poleLenCm = prefs.getUShort("pole", GNSS_POLE_LEN_CM);
   out->rateHz = gnssRateSanitize(prefs.getUChar("rate", GNSS_RATE_HZ));
+  out->aimValid = prefs.getBool("aimOk", false);
+  out->aimLatE7 = prefs.getLong("aimLat", 0);
+  out->aimLonE7 = prefs.getLong("aimLon", 0);
+  out->aimHaeMm = prefs.getLong("aimHae", 0);
 
   prefs.end();
 
@@ -112,6 +116,10 @@ void gnssSaveSettings(const GnssSettings *s) {
   prefs.putUShort("base", s->baselineCm);
   prefs.putUShort("pole", s->poleLenCm);
   prefs.putUChar("rate", gnssRateSanitize(s->rateHz));
+  prefs.putBool("aimOk", s->aimValid);
+  prefs.putLong("aimLat", s->aimLatE7);
+  prefs.putLong("aimLon", s->aimLonE7);
+  prefs.putLong("aimHae", s->aimHaeMm);
 
   prefs.end();
 }

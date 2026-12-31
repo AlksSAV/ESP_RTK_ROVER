@@ -732,5 +732,79 @@ check('port loaded from api', html.includes("$('gnssPort').value = s.port || ''"
 check('proto posted', html.includes("proto: $('gnssProto').value"), true);
 check('port posted', html.includes("port: $('gnssPort').value"), true);
 
+// --- 24. Aim tab: bearing and elevation to a saved target -----------------
+// The target is entered as lat/lon/HAE; the bearing is computed against the
+// rover's own position and, when the heading is valid, against the ANT1->ANT2
+// baseline. Under 20 km the flat ENU plane is used, above it Vincenty.
+console.log('\n24. Aim tab');
+check('tab exists', html.includes('id="tab-aim"'), true);
+check('panel exists', html.includes('id="panel-aim"'), true);
+check('aim buttons', ['btnAimSave', 'btnAimUsePos', 'btnAimSavePos', 'btnAimClear']
+  .every(id => html.includes(`id="${id}"`)), true);
+check('aim api fields', html.includes('aimLat') && html.includes('aimClear'), true);
+
+const aimSet = (lat, lon, hae) => {
+  els.get('aimLat').value = String(lat);
+  els.get('aimLon').value = String(lon);
+  els.get('aimHae').value = String(hae);
+};
+
+reset();
+feed(BESTPOS_INT);
+run('render()');
+check('aim tab hidden without heading', els.get('tab-aim').hidden, true);
+
+const HPR300 = nmea('GNHPR,074615.00,300.0000,-66.1712,000.0000,4,47,0.00,0999');
+feed(HPR300);
+aimSet(45.27060271333, 38.13065058833, 132.1831);
+run('S.dirty = true; render()');
+check('aim tab visible with heading', els.get('tab-aim').hidden, false);
+check('result card visible', els.get('aimResultCard').hidden, false);
+check('azimuth north', text('aimAz'), '0.0 °');
+check('elevation', text('aimEl'), '+5.7 °');
+check('turn right 60', text('aimTurn'), 'right 60.0 °');
+check('range flat ENU', text('aimRange'), '1.00 km flat ENU');
+check('delta height', text('aimDh'), '+100.00 m');
+check('flat note', text('aimNote'), v => v.includes('Flat ENU'));
+const aimSvg = els.get('aimCompass').innerHTML;
+check('compass svg', aimSvg.includes('<svg') && aimSvg.includes('aim-target'), true);
+check('nose and arc', aimSvg.includes('aim-nose') && aimSvg.includes('aim-arc'), true);
+check('elevation svg', els.get('aimElevSvg').innerHTML.includes('+5.7°'), true);
+
+// East and south bearings, level height.
+aimSet(45.26160271333, 38.14065058833, 32.1831);
+run('S.dirty = true; render()');
+check('azimuth east', text('aimAz'), '90.0 °');
+aimSet(45.25260271333, 38.13065058833, 32.1831);
+run('S.dirty = true; render()');
+check('azimuth south', text('aimAz'), '180.0 °');
+check('level elevation', text('aimEl'), '+0.0 °');
+
+// Beyond 20 km the solver switches to the geodesic inverse.
+aimSet(46.26160271333, 38.13065058833, 32.1831);
+run('S.dirty = true; render()');
+check('geodesic range', text('aimRange'), v => v.endsWith('geodesic') && v.includes('km'));
+check('geodesic note', text('aimNote'), v => v.includes('Geodesic'));
+check('north geodesic azimuth', text('aimAz'), '0.0 °');
+check('vincenty north', run('vincentyInverse(0, 0, 1, 0).az'), v => Math.abs(v) < 1e-6);
+check('vincenty east', run('vincentyInverse(0, 0, 0, 1).az'), v => Math.abs(v - 90) < 1e-3);
+check('vincenty distance', run('vincentyInverse(0, 0, 1, 0).s'), v => Math.abs(v - 110574) < 500);
+
+// No heading: the absolute bearing still works, the turn is blank.
+reset();
+feed(BESTPOS_INT);
+aimSet(45.27060271333, 38.13065058833, 132.1831);
+run('S.dirty = true; render()');
+check('no heading -> no turn', text('aimTurn'), '–');
+check('heading note', text('aimNote'), v => v.includes('Heading invalid'));
+
+// No target: the result card is hidden, not left showing stale numbers.
+els.get('aimLat').value = '';
+els.get('aimLon').value = '';
+els.get('aimHae').value = '';
+run('S.dirty = true; render()');
+check('card hidden without target', els.get('aimResultCard').hidden, true);
+check('comma decimal', run("parseAimNumber('45,5')"), 45.5);
+
 console.log(`\n${checks - failures}/${checks} checks passed`);
 process.exit(failures ? 1 : 0);

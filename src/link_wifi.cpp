@@ -104,6 +104,12 @@ static void handleGetGnss() {
   json += "\"baselineCm\":" + String(s.baselineCm) + ",";
   json += "\"poleLenCm\":" + String(s.poleLenCm) + ",";
   json += "\"rateHz\":" + String((unsigned)s.rateHz) + ",";
+  // Aim target - one point in the rover's flash, shared by every browser that
+  // opens the dashboard.
+  json += "\"aimValid\":" + String(s.aimValid ? "true" : "false") + ",";
+  json += "\"aimLat\":" + String(s.aimLatE7 / 1e7, 7) + ",";
+  json += "\"aimLon\":" + String(s.aimLonE7 / 1e7, 7) + ",";
+  json += "\"aimHae\":" + String(s.aimHaeMm / 1000.0, 3) + ",";
   // What the boot-time autodetection actually found: the dashboard shows this
   // instead of asking the user to pick a protocol.
   const GnssInitStatus &st = gnssInitStatus();
@@ -122,6 +128,19 @@ static void handleGnssReconnect() {
   httpServer.send(200, "application/json", "{\"ok\":true}");
   delay(200);
   ESP.restart();
+}
+
+// A number the browser sent: strtod must consume the whole field. toDouble()
+// turns garbage into 0.0, which would save a target in the Gulf of Guinea.
+static bool parseArgDouble(const char *name, double *out) {
+  String v = httpServer.arg(name);
+  v.trim();
+  if (!v.length()) return false;
+  char *end = nullptr;
+  const double d = strtod(v.c_str(), &end);
+  if (end == v.c_str() || *end != '\0' || !isfinite(d)) return false;
+  *out = d;
+  return true;
 }
 
 static void handlePostGnss() {
@@ -157,6 +176,31 @@ static void handlePostGnss() {
     // hand-written request must not leave the rover at a rate it cannot do.
     const long rate = httpServer.arg("rateHz").toInt();
     s.rateHz = gnssRateSanitize((uint8_t)rate);
+  }
+
+  // Aim target: one point, written only by the Aim tab's Save buttons. The
+  // dashboard sends degrees and metres; they are stored as 1e-7 deg and mm so
+  // the digits survive a round trip through the flash.
+  if (httpServer.hasArg("aimClear")) {
+    s.aimValid = false;
+    s.aimLatE7 = 0;
+    s.aimLonE7 = 0;
+    s.aimHaeMm = 0;
+  } else if (httpServer.hasArg("aimLat") || httpServer.hasArg("aimLon")
+             || httpServer.hasArg("aimHae")) {
+    double lat, lon, hae;
+    if (!parseArgDouble("aimLat", &lat) || !parseArgDouble("aimLon", &lon)
+        || !parseArgDouble("aimHae", &hae)
+        || lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0
+        || hae < -100000.0 || hae > 100000.0) {
+      httpServer.send(400, "application/json",
+                      "{\"ok\":false,\"error\":\"invalid aim target\"}");
+      return;
+    }
+    s.aimValid = true;
+    s.aimLatE7 = (int32_t)lround(lat * 1e7);
+    s.aimLonE7 = (int32_t)lround(lon * 1e7);
+    s.aimHaeMm = (int32_t)lround(hae * 1000.0);
   }
 
   gnssSaveSettings(&s);
